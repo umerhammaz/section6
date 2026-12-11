@@ -308,6 +308,9 @@
     <button id="btnCalibrate">Calibrate [C]</button>
     <button id="btnGust">Wind Gust [G]</button>
     <button id="btnBlink">Blink [B]</button>
+    <button id="btnZoomOut" title="Zoom Out [-]">−</button>
+    <button id="btnZoomReset" title="Reset View [0]">100%</button>
+    <button id="btnZoomIn" title="Zoom In [+]">+</button>
     <button id="btnBackdrop">Stage: Black</button>
     <button id="btnLoad">Change Image</button>
     <span id="statusBadge">Ready</span>
@@ -332,6 +335,10 @@
         <button class="pill active" data-bg="black">Black</button>
         <button class="pill" data-bg="studio">Studio</button>
         <button class="pill" data-bg="light">Light</button>
+      </div>
+      <div class="row" style="margin-bottom:0">
+        <label>Canvas Zoom <span class="val" id="v_zoom">100%</span></label>
+        <input id="zoomSlider" type="range" min="0.25" max="8" step="0.05" value="1" />
       </div>
       <div class="row" style="margin-bottom:0">
         <label>X-Ray Eye Opacity <span class="val" id="v_xray">100%</span></label>
@@ -477,6 +484,9 @@
     const MAX_PIXELS = 64_000_000;           // 64 MP decompression-bomb guard
     const MAX_WORK_DIM = 1800;               // Crisp quality + fast GPU/CPU budget
     const MASK_SIZE = 128;                   // 16KB soft hair & depth mask
+    const MIN_ZOOM = 0.25;
+    const MAX_ZOOM = 8.0;
+    const ZOOM_STEP = 1.22;
 
     const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
     const smoothstep = (e0, e1, x) => {
@@ -693,16 +703,16 @@
     let showDebugMasks = true;
 
     const cam = {
-      z: 1, targetZ: 1, focusMode: 'face',
-      anchorX: vw * 0.5, anchorY: vh * 0.5,
-      targetScreenX: vw * 0.5, targetScreenY: vh * 0.5
+      z: 1, targetZ: 1,
+      tx: 0, ty: 0,
+      targetTx: 0, targetTy: 0
     };
 
     let drag = null;
     let hoverHandle = null;
     const activeTouches = new Map();
-    let pinchStartDist = 0;
-    let pinchStartZoom = 1;
+    let pinchPrevDist = 0;
+    let pinchPrevMid = null;
 
     // Unified Physics State
     const pointer = { x: vw * 0.5, y: vh * 0.28, prevX: vw * 0.5, lastMove: performance.now() };
@@ -1682,11 +1692,7 @@
 
       computeDrawRect();
       rebuildAllAssets(true);
-
-      const l = uvToBasePos(config.leftEye.x, config.leftEye.y);
-      const r = uvToBasePos(config.rightEye.x, config.rightEye.y);
-      cam.anchorX = (l.x + r.x) * 0.5;
-      cam.anchorY = (l.y + r.y) * 0.5;
+      resetView(true);
       dropzone.classList.add('hidden');
     }
 
@@ -1762,18 +1768,58 @@
     window.addEventListener('resize', resize);
     resize();
 
-    function updateCamera(dt) {
-      const targetZ = calibrating ? cam.targetZ : 1;
-      cam.z += (targetZ - cam.z) * (1 - Math.exp(-12 * dt));
-      if (Math.abs(cam.z - targetZ) < 0.002) cam.z = targetZ;
+    function clampPan() {
+      const maxX = vw * 0.5 + Math.max(vw * 0.5, drawRect.w * cam.targetZ * 0.65);
+      const maxY = vh * 0.5 + Math.max(vh * 0.5, drawRect.h * cam.targetZ * 0.65);
+      cam.targetTx = clamp(cam.targetTx, -maxX, maxX);
+      cam.targetTy = clamp(cam.targetTy, -maxY, maxY);
+    }
 
-      if (hasImage && !drag) {
-        let fx, fy;
-        if (activeTab === 'hairEarring' && cam.focusMode === 'active') {
+    function syncZoomUI() {
+      const pct = Math.round(cam.targetZ * 100) + '%';
+      btnZoomReset.textContent = pct;
+      document.getElementById('v_zoom').textContent = pct;
+      zoomSlider.value = clamp(cam.targetZ, MIN_ZOOM, MAX_ZOOM);
+      updateZoomPills();
+    }
+
+    function zoomAtPoint(nextZ, sx = vw * 0.5, sy = vh * 0.5, instant = false) {
+      const z = clamp(nextZ, MIN_ZOOM, MAX_ZOOM);
+      const bx = (sx - (vw * 0.5 + cam.targetTx)) / cam.targetZ + vw * 0.5;
+      const by = (sy - (vh * 0.5 + cam.targetTy)) / cam.targetZ + vh * 0.5;
+      cam.targetZ = z;
+      cam.targetTx = sx - vw * 0.5 - (bx - vw * 0.5) * z;
+      cam.targetTy = sy - vh * 0.5 - (by - vh * 0.5) * z;
+      clampPan();
+      if (instant) {
+        cam.z = cam.targetZ;
+        cam.tx = cam.targetTx;
+        cam.ty = cam.targetTy;
+      }
+      syncZoomUI();
+    }
+
+    function resetView(instant = false) {
+      cam.targetZ = 1;
+      cam.targetTx = 0;
+      cam.targetTy = 0;
+      if (instant) {
+        cam.z = 1;
+        cam.tx = 0;
+        cam.ty = 0;
+      }
+      syncZoomUI();
+    }
+
+    function focusPreset(z, focusMode) {
+      if (z <= 1.01) { resetView(); return; }
+      let fx = vw * 0.5, fy = vh * 0.5;
+      if (hasImage) {
+        if (activeTab === 'hairEarring' && focusMode === 'active') {
           const acc = config.accessories[activeAccIdx];
           const ep = uvToBasePos(acc.pivotX, acc.pivotY);
           fx = ep.x; fy = ep.y + drawRect.h * 0.03;
-        } else if (cam.focusMode === 'active') {
+        } else if (focusMode === 'active') {
           const p = uvToBasePos(config[activeEyeKey].x, config[activeEyeKey].y);
           fx = p.x; fy = p.y;
         } else {
@@ -1782,22 +1828,30 @@
           fx = (l.x + r.x) * 0.5;
           fy = activeTab === 'hairEarring' ? (l.y + drawRect.h * 0.12) : (l.y + r.y) * 0.5;
         }
-        const fSmooth = 1 - Math.exp(-10 * dt);
-        cam.anchorX += (fx - cam.anchorX) * fSmooth;
-        cam.anchorY += (fy - cam.anchorY) * fSmooth;
       }
-
       const openCenterX = calibrating ? Math.max(180, (vw - 348) * 0.5) : vw * 0.5;
       const openCenterY = vh * 0.5;
-      const u = clamp((cam.z - 1) * 2.5, 0, 1);
-      cam.targetScreenX = cam.anchorX + (openCenterX - cam.anchorX) * u;
-      cam.targetScreenY = cam.anchorY + (openCenterY - cam.anchorY) * u;
+      cam.targetZ = clamp(z, MIN_ZOOM, MAX_ZOOM);
+      cam.targetTx = openCenterX - vw * 0.5 - (fx - vw * 0.5) * cam.targetZ;
+      cam.targetTy = openCenterY - vh * 0.5 - (fy - vh * 0.5) * cam.targetZ;
+      clampPan();
+      syncZoomUI();
+    }
+
+    function updateCamera(dt) {
+      const k = 1 - Math.exp(-14 * dt);
+      cam.z  += (cam.targetZ  - cam.z)  * k;
+      cam.tx += (cam.targetTx - cam.tx) * k;
+      cam.ty += (cam.targetTy - cam.ty) * k;
+      if (Math.abs(cam.z  - cam.targetZ)  < 0.001) cam.z  = cam.targetZ;
+      if (Math.abs(cam.tx - cam.targetTx) < 0.05)  cam.tx = cam.targetTx;
+      if (Math.abs(cam.ty - cam.targetTy) < 0.05)  cam.ty = cam.targetTy;
     }
 
     function screenToBase(sx, sy) {
       return {
-        x: (sx - cam.targetScreenX) / cam.z + cam.anchorX,
-        y: (sy - cam.targetScreenY) / cam.z + cam.anchorY
+        x: (sx - (vw * 0.5 + cam.tx)) / cam.z + vw * 0.5,
+        y: (sy - (vh * 0.5 + cam.ty)) / cam.z + vh * 0.5
       };
     }
 
@@ -1887,20 +1941,30 @@
       commitMaskCanvas();
     }
 
-    // Pointer + Multi-touch Pinch Zoom
+    // Pointer Pan, Handles, Brush & Multi-touch Pinch Zoom
     canvas.addEventListener('pointerdown', (e) => {
+      if (!hasImage) return;
       activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (calibrating && activeTouches.size === 2) {
+      if (activeTouches.size === 2) {
         const pts = [...activeTouches.values()];
-        pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-        pinchStartZoom = cam.targetZ;
+        pinchPrevDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        pinchPrevMid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
         drag = null;
         return;
       }
 
-      if (!calibrating || !hasImage) return;
-      const base = screenToBase(e.clientX, e.clientY);
+      const startPan = () => {
+        drag = { kind: 'pan', lastX: e.clientX, lastY: e.clientY };
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+        canvas.style.cursor = 'grabbing';
+      };
 
+      if (e.button === 1 || e.altKey || !calibrating) {
+        startPan();
+        return;
+      }
+
+      const base = screenToBase(e.clientX, e.clientY);
       if (activeTab === 'hairEarring' && brushMode !== 'off') {
         drag = { kind: 'brush' };
         applyHairBrushAt(base.x, base.y);
@@ -1909,7 +1973,10 @@
       }
 
       const hit = findHitHandle(base.x, base.y);
-      if (!hit) return;
+      if (!hit) {
+        startPan();
+        return;
+      }
 
       if (hit.kind === 'accPivot') {
         activeAccIdx = hit.accIdx;
@@ -1938,12 +2005,17 @@
       if (activeTouches.has(e.pointerId)) {
         activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       }
-      if (calibrating && activeTouches.size === 2 && pinchStartDist > 10) {
+      if (hasImage && activeTouches.size === 2 && pinchPrevDist > 10 && pinchPrevMid) {
         const pts = [...activeTouches.values()];
         const curDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-        cam.targetZ = clamp(pinchStartZoom * (curDist / pinchStartDist), 1, 5.5);
-        cam.focusMode = cam.targetZ > 3.1 ? 'active' : 'face';
-        updateZoomPills();
+        const curMid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+        cam.targetTx += curMid.x - pinchPrevMid.x;
+        cam.targetTy += curMid.y - pinchPrevMid.y;
+        cam.tx = cam.targetTx;
+        cam.ty = cam.targetTy;
+        zoomAtPoint(cam.targetZ * (curDist / pinchPrevDist), curMid.x, curMid.y, true);
+        pinchPrevDist = curDist;
+        pinchPrevMid = curMid;
         return;
       }
 
@@ -1951,6 +2023,17 @@
       pointer.y = clamp(e.clientY, -vh, vh * 2);
       pointer.lastMove = performance.now();
       if (!hasImage || drawRect.w < 2 || drawRect.h < 2) return;
+
+      if (drag && drag.kind === 'pan') {
+        cam.targetTx += e.clientX - drag.lastX;
+        cam.targetTy += e.clientY - drag.lastY;
+        clampPan();
+        cam.tx = cam.targetTx;
+        cam.ty = cam.targetTy;
+        drag.lastX = e.clientX;
+        drag.lastY = e.clientY;
+        return;
+      }
 
       if (calibrating && drag) {
         const base = screenToBase(e.clientX, e.clientY);
@@ -2015,25 +2098,24 @@
 
     function endPointer(e) {
       activeTouches.delete(e.pointerId);
+      if (activeTouches.size < 2) { pinchPrevDist = 0; pinchPrevMid = null; }
       if (drag) {
         const kind = drag.kind;
         drag = null;
-        if (kind === 'accPivot') rebuildBaseAndAccessories();
-        else if (kind === 'eye') { sampleEyeAppearances(); buildHairMask128(); }
-        saveConfig();
-        canvas.style.cursor = hoverHandle ? 'grab' : (brushMode !== 'off' && activeTab === 'hairEarring' ? 'crosshair' : 'default');
+        if (kind === 'accPivot') { rebuildBaseAndAccessories(); saveConfig(); }
+        else if (kind === 'eye') { sampleEyeAppearances(); buildHairMask128(); saveConfig(); }
+        else if (kind === 'brush') { saveConfig(); }
+        canvas.style.cursor = hoverHandle ? 'grab' : (calibrating && brushMode !== 'off' && activeTab === 'hairEarring' ? 'crosshair' : 'default');
       }
     }
     window.addEventListener('pointerup', endPointer);
     window.addEventListener('pointercancel', endPointer);
 
     canvas.addEventListener('wheel', (e) => {
-      if (!calibrating || !hasImage) return;
+      if (!hasImage) return;
       e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-      cam.targetZ = clamp(cam.targetZ * factor, 1, 5.5);
-      cam.focusMode = cam.targetZ > 3.1 ? 'active' : 'face';
-      updateZoomPills();
+      const factor = Math.exp(-clamp(e.deltaY, -240, 240) * 0.0018);
+      zoomAtPoint(cam.targetZ * factor, e.clientX, e.clientY);
     }, { passive: false });
 
     // =========================================================================
@@ -2045,6 +2127,8 @@
     const btnMirror = document.getElementById('btnMirror');
     const btnFreeze = document.getElementById('btnFreeze');
     const btnBackdrop = document.getElementById('btnBackdrop');
+    const btnZoomReset = document.getElementById('btnZoomReset');
+    const zoomSlider = document.getElementById('zoomSlider');
     const xraySlider = document.getElementById('xrayOpacity');
 
     const BG_LABELS = { transparent: 'Alpha', checker: 'Grid', black: 'Black', studio: 'Studio', light: 'Light' };
@@ -2224,16 +2308,22 @@
 
     function updateZoomPills() {
       document.querySelectorAll('.pill[data-zoom]').forEach((p) => {
-        p.classList.toggle('active', Math.abs(cam.targetZ - parseFloat(p.dataset.zoom)) < 0.25);
+        p.classList.toggle('active', Math.abs(cam.targetZ - parseFloat(p.dataset.zoom)) < 0.20);
       });
     }
     document.querySelectorAll('.pill[data-zoom]').forEach((p) => {
       p.addEventListener('click', () => {
         const z = parseFloat(p.dataset.zoom);
-        cam.targetZ = z;
-        cam.focusMode = z > 3.1 ? 'active' : 'face';
-        updateZoomPills();
+        focusPreset(z, z > 3.1 ? 'active' : 'face');
       });
+    });
+
+    document.getElementById('btnZoomIn').addEventListener('click', () => zoomAtPoint(cam.targetZ * ZOOM_STEP));
+    document.getElementById('btnZoomOut').addEventListener('click', () => zoomAtPoint(cam.targetZ / ZOOM_STEP));
+    btnZoomReset.addEventListener('click', () => resetView());
+    zoomSlider.addEventListener('input', () => {
+      const openCenterX = calibrating ? Math.max(180, (vw - 348) * 0.5) : vw * 0.5;
+      zoomAtPoint(parseFloat(zoomSlider.value) || 1, openCenterX, vh * 0.5);
     });
 
     function toggleFreeze(force) {
@@ -2345,6 +2435,9 @@
       if (k === 'b') triggerBlink();
       if (k === 'g') triggerWindGust();
       if (k === 'f' && calibrating) toggleFreeze();
+      if (k === '+' || k === '=') zoomAtPoint(cam.targetZ * ZOOM_STEP);
+      if (k === '-' || k === '_') zoomAtPoint(cam.targetZ / ZOOM_STEP);
+      if (k === '0') resetView();
 
       if (calibrating && ['arrowleft', 'arrowright', 'arrowup', 'arrowdown'].includes(k)) {
         e.preventDefault();
@@ -2390,7 +2483,7 @@
       windState.gustBoost *= Math.exp(-2.2 * dt);
       const rawVx = clamp((pointer.x - pointer.prevX) / dt, -5000, 5000);
       pointer.prevX = pointer.x;
-      const wakeTarget = (calibrating && drag) ? 0 : Math.tanh(rawVx / 1650) * 0.85;
+      const wakeTarget = drag ? 0 : Math.tanh(rawVx / 1650) * 0.85;
       windState.cursorWake += (wakeTarget - windState.cursorWake) * (1 - Math.exp(-6.5 * dt));
 
       const rawWind =
@@ -3064,9 +3157,9 @@
           updatePhysics(now, dt);
 
           ctx.save();
-          ctx.translate(cam.targetScreenX, cam.targetScreenY);
+          ctx.translate(vw * 0.5 + cam.tx, vh * 0.5 + cam.ty);
           ctx.scale(cam.z, cam.z);
-          ctx.translate(-cam.anchorX, -cam.anchorY);
+          ctx.translate(-vw * 0.5, -vh * 0.5);
 
           // Layer 1: Continuous Micro-GLSL Portrait (Hair Wind + 2.5D Depth + Premult Alpha)
           drawPortraitLayer(now);
