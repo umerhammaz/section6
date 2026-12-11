@@ -421,7 +421,7 @@
         <div class="row"><label>Search Left <span class="val" id="v_acc_leftW"></span></label><input data-acc-prop="leftW" type="range" min="0.010" max="0.080" step="0.001" /></div>
         <div class="row"><label>Search Right <span class="val" id="v_acc_rightW"></span></label><input data-acc-prop="rightW" type="range" min="0.010" max="0.080" step="0.001" /></div>
         <div class="row"><label>Search Height <span class="val" id="v_acc_height"></span></label><input data-acc-prop="height" type="range" min="0.030" max="0.200" step="0.002" /></div>
-        <div class="row"><label>Swing + Inertia Gain <span class="val" id="v_acc_swingGain"></span></label><input data-acc-prop="swingGain" type="range" min="0" max="2.0" step="0.05" /></div>
+        <div class="row"><label>Swing Gain <span class="val" id="v_acc_swingGain"></span></label><input data-acc-prop="swingGain" type="range" min="0" max="2.0" step="0.05" /></div>
         <div class="row"><label>3D Twist Flutter <span class="val" id="v_acc_twistGain"></span></label><input data-acc-prop="twistGain" type="range" min="0" max="1.6" step="0.05" /></div>
         <div class="row"><label>Metallic Sparkle <span class="val" id="v_acc_sparkle"></span></label><input data-acc-prop="sparkle" type="range" min="0" max="1.6" step="0.05" /></div>
 
@@ -441,12 +441,10 @@
         <div class="row"><label>Upper Lash Shadow <span class="val" id="v_lidShadow"></span></label><input data-global="lidShadow" type="range" min="0" max="1.5" step="0.05" /></div>
         <div class="row"><label>Corneal Caustic Gloss <span class="val" id="v_irisGloss"></span></label><input data-global="irisGloss" type="range" min="0" max="0.90" step="0.02" /></div>
 
-        <div class="section-title">3D Gaze, 2.5D Depth &amp; Breathing</div>
+        <div class="section-title">3D Gaze &amp; Behavior</div>
         <div class="row"><label>Head Upward Pitch (°) <span class="val" id="v_headPitchDeg"></span></label><input data-global="headPitchDeg" type="range" min="-20" max="55" step="1" /></div>
         <div class="row"><label>Gaze Sensitivity <span class="val" id="v_sensitivity"></span></label><input data-global="sensitivity" type="range" min="0.4" max="2.6" step="0.05" /></div>
         <div class="row"><label>Eye Vergence Blend <span class="val" id="v_vergence"></span></label><input data-global="vergence" type="range" min="0" max="0.45" step="0.02" /></div>
-        <div class="row"><label>2.5D Head Depth <span class="val" id="v_depthParallax"></span></label><input data-global="depthParallax" type="range" min="0" max="1.5" step="0.05" /></div>
-        <div class="row"><label>Subtle Breathing <span class="val" id="v_breathing"></span></label><input data-global="breathing" type="range" min="0" max="1.5" step="0.05" /></div>
 
         <div class="check-row">
           <label for="chkBlink">Natural Auto-Blinking</label>
@@ -506,8 +504,7 @@
     const GLOBAL_SCHEMA = {
       photoIrisMix: [0, 1.0], lidFollow: [0, 1.4], lidFeather: [0, 3.5],
       lidShadow: [0, 1.5], irisGloss: [0, 0.90], headPitchDeg: [-20, 55],
-      sensitivity: [0.4, 2.6], vergence: [0, 0.45], depthParallax: [0, 1.5],
-      breathing: [0, 1.5], autoBlink: 'bool', idleSaccades: 'bool'
+      sensitivity: [0.4, 2.6], vergence: [0, 0.45], autoBlink: 'bool', idleSaccades: 'bool'
     };
     const VALID_BACKDROPS = new Set(['transparent', 'checker', 'black', 'studio', 'light']);
 
@@ -557,8 +554,6 @@
           headPitchDeg: 32,
           sensitivity: 1.45,
           vergence: 0.18,
-          depthParallax: REDUCED_MOTION ? 0 : 0.75,
-          breathing: REDUCED_MOTION ? 0 : 0.70,
           autoBlink: true,
           idleSaccades: true
         }
@@ -601,10 +596,6 @@
         for (let i = 0; i < clean.accessories.length; i++) {
           if (raw.accessories[i]) applySchemaObject(clean.accessories[i], raw.accessories[i], ACC_SCHEMA);
         }
-      }
-      // Map legacy parallax -> depthParallax if present
-      if (raw.global && Number.isFinite(Number(raw.global.parallax)) && !Object.prototype.hasOwnProperty.call(raw.global, 'depthParallax')) {
-        clean.global.depthParallax = clamp(Number(raw.global.parallax) * 1.2, 0, 1.5);
       }
       return clean;
     }
@@ -675,9 +666,7 @@
       workW: 0,
       workH: 0,
       hasAlpha: false,
-      bottomBleed: true,
       bgColor: [0, 0, 0],
-      contentRect: { x0: 0, y0: 0, x1: 1, y1: 1 },
       fgMask: null, // Uint8Array (workW * workH) 0..255 subject mask
       userMaskDelta: new Float32Array(MASK_SIZE * MASK_SIZE), // Brush overrides [-1..+1]
       autoHairW: new Float32Array(MASK_SIZE * MASK_SIZE),
@@ -720,10 +709,7 @@
     const gaze = {
       leftEye:  { yaw: 0, pitch: 0, vYaw: 0, vPitch: 0 },
       rightEye: { yaw: 0, pitch: 0, vYaw: 0, vPitch: 0 },
-      pupilDilation: 0,
-      headShiftU: 0, headShiftV: 0,
-      prevHeadShiftU: 0, headAccelX: 0,
-      breath: 0
+      pupilDilation: 0
     };
     const idle = { yaw: 0, pitch: 0, nextShift: performance.now() + 2000 };
     const blink = { value: 0, phase: 'idle', timer: 0, nextAt: performance.now() + 3400, doubleQueued: false };
@@ -764,7 +750,6 @@
       uniform sampler2D uMask;
       uniform vec2  uFaceCenter;
       uniform vec2  uFaceRadii;
-      uniform vec2  uHeadShift;
       uniform float uTime;
       uniform float uWindStrength;
       uniform float uWindBias;
@@ -781,11 +766,7 @@
       }
 
       void main() {
-        // 1. 2.5D Face Depth Bump (exact match to JS evalDepthAt())
-        vec2 fd = (vUv - uFaceCenter) / max(uFaceRadii, vec2(0.02));
-        float depth = exp(-dot(fd, fd) * 1.45);
-
-        // 2. Continuous Hair Flow Mask (R = dilated hair weight, G = root->tip flex, B = crown sheen)
+        // 1. Continuous Hair Flow Mask (R = dilated hair weight, G = root->tip flex, B = crown sheen)
         vec4 m = texture(uMask, vUv);
         float hairW = m.r;
         float flexT = m.g;
@@ -806,8 +787,8 @@
           dy = -abs(dx) * 0.18 * uAspect * flexT;
         }
 
-        // 3. Inverse-mapped premultiplied sample (zero tears, zero dark halos)
-        vec2 srcUv = vUv - uHeadShift * depth - vec2(dx, dy);
+        // 2. Inverse-mapped premultiplied sample (static base; hair displacement only)
+        vec2 srcUv = vUv - vec2(dx, dy);
 
         vec4 col;
         if (uHasAlpha > 0.5 && (srcUv.x < 0.0 || srcUv.x > 1.0 || srcUv.y < 0.0 || srcUv.y > 1.0)) {
@@ -880,7 +861,7 @@
         glState.texMask = makeTex();
         glState.u = {};
         const names = [
-          'uBase', 'uMask', 'uFaceCenter', 'uFaceRadii', 'uHeadShift',
+          'uBase', 'uMask', 'uFaceCenter', 'uFaceRadii',
           'uTime', 'uWindStrength', 'uWindBias', 'uGustBoost', 'uCursorWake',
           'uMaxSwayU', 'uAspect', 'uSheenGain', 'uWindCurrent', 'uHasAlpha'
         ];
@@ -956,40 +937,14 @@
       return Math.hypot((nx - oval.cx) / oval.rx, (ny - oval.cy) / oval.ry);
     }
 
-    // Exact analytic mirror of the GLSL depth bump so eyes & earrings stay sub-pixel locked!
-    function evalDepthAt(nx, ny) {
-      if (!glState.ready) return 1.0;
-      const m = getFaceMetrics();
-      const dx = (nx - m.fx) / Math.max(m.faceRx, 0.02);
-      const dy = (ny - m.fy) / Math.max(m.faceRy, 0.02);
-      return Math.exp(-(dx * dx + dy * dy) * 1.45);
-    }
-
     function getCurrentPortraitRect() {
-      if (!hasImage) return drawRect;
-      const bScaleY = 1 + gaze.breath * 0.0032 * config.global.breathing;
-      const w = drawRect.w;
-      const h = drawRect.h * bScaleY;
-      const x = drawRect.x;
-      const y = assets.bottomBleed
-        ? (drawRect.y + drawRect.h - h)
-        : (drawRect.y + (drawRect.h - h) * 0.5 - gaze.breath * drawRect.h * 0.002 * config.global.breathing);
-      return { x, y, w, h };
+      return drawRect;
     }
 
-    // Maps normalized portrait UV (nx, ny) -> current rendered base coordinate (with 2.5D depth!)
     function uvToBasePos(nx, ny) {
-      const box = getCurrentPortraitRect();
-      // 1-step fixed-point inversion matches GLSL inverse mapping to < 0.05 px
-      const d0 = evalDepthAt(nx, ny);
-      const u1 = nx + gaze.headShiftU * d0;
-      const v1 = ny + gaze.headShiftV * d0;
-      const d1 = evalDepthAt(u1, v1);
-      const outU = nx + gaze.headShiftU * d1;
-      const outV = ny + gaze.headShiftV * d1;
       return {
-        x: box.x + outU * box.w,
-        y: box.y + outV * box.h
+        x: drawRect.x + nx * drawRect.w,
+        y: drawRect.y + ny * drawRect.h
       };
     }
 
@@ -1028,21 +983,11 @@
 
       // 2. Build foreground subject mask (0..255)
       const fg = new Uint8Array(w * h);
-      let minX = w, minY = h, maxX = 0, maxY = 0;
 
       if (assets.hasAlpha) {
         // Trust native alpha 100% — pure black hair stays 100% opaque foreground!
-        for (let y = 0; y < h; y++) {
-          for (let x = 0; x < w; x++) {
-            const a = d[(y * w + x) * 4 + 3];
-            fg[y * w + x] = a;
-            if (a > 16) {
-              if (x < minX) minX = x;
-              if (x > maxX) maxX = x;
-              if (y < minY) minY = y;
-              if (y > maxY) maxY = y;
-            }
-          }
+        for (let i = 0; i < w * h; i++) {
+          fg[i] = d[i * 4 + 3];
         }
       } else {
         // Opaque portrait: Perimeter-seeded BFS flood matte protects interior black hair/eyes!
@@ -1077,25 +1022,9 @@
           if (py < h - 1) trySeed(px, py + 1);
         }
 
-        for (let y = 0; y < h; y++) {
-          for (let x = 0; x < w; x++) {
-            if (fg[y * w + x] > 128) {
-              if (x < minX) minX = x;
-              if (x > maxX) maxX = x;
-              if (y < minY) minY = y;
-              if (y > maxY) maxY = y;
-            }
-          }
-        }
       }
 
       assets.fgMask = fg;
-      if (maxX <= minX || maxY <= minY) {
-        assets.contentRect = { x0: 0, y0: 0, x1: 1, y1: 1 };
-      } else {
-        assets.contentRect = { x0: minX / w, y0: minY / h, x1: (maxX + 1) / w, y1: (maxY + 1) / h };
-      }
-      assets.bottomBleed = assets.contentRect.y1 >= 0.965;
     }
 
     // Fast 8-pass Neumann boundary diffusion inpainting for opaque backgrounds behind extracted charms
@@ -1711,27 +1640,15 @@
     // =========================================================================
     function computeDrawRect() {
       if (!hasImage || vw < 2 || vh < 2 || assets.workW < 2 || assets.workH < 2) return;
-      const cr = assets.contentRect;
-      const cw = Math.max(16, (cr.x1 - cr.x0) * assets.workW);
-      const ch = Math.max(16, (cr.y1 - cr.y0) * assets.workH);
-
-      const targetH = vh * (assets.bottomBleed ? 0.90 : 0.82);
-      const targetW = vw * 0.92;
-      let scale = Math.min(targetH / ch, targetW / cw);
-      if (assets.bottomBleed) scale *= 1.018; // Subtle bottom bleed over-scan prevents seam lift
-
+      const scale = Math.min(vw / assets.workW, vh / assets.workH);
       const w = assets.workW * scale;
       const h = assets.workH * scale;
-      const contentCenterX = (cr.x0 + cr.x1) * 0.5 * w;
-      const x = vw * 0.5 - contentCenterX;
-      let y;
-      if (assets.bottomBleed) {
-        y = vh + vh * 0.008 - cr.y1 * h;
-      } else {
-        const contentCenterY = (cr.y0 + cr.y1) * 0.5 * h;
-        y = vh * 0.5 - contentCenterY;
-      }
-      drawRect = { x, y, w, h };
+      drawRect = {
+        x: (vw - w) * 0.5,
+        y: (vh - h) * 0.5,
+        w,
+        h
+      };
     }
 
     function commitLoadedBitmap(source, naturalW, naturalH, isUserDrop) {
@@ -2469,14 +2386,7 @@
     function updatePhysics(now, dt) {
       const tSec = now * 0.001;
 
-      // 1. Asymmetric 0.22Hz organic breathing (inhale 40%, exhale 60%)
-      const bPhase = (tSec * 0.22) % 1;
-      const breathWave = bPhase < 0.4
-        ? Math.sin((bPhase / 0.4) * Math.PI * 0.5)
-        : Math.cos(((bPhase - 0.4) / 0.6) * Math.PI * 0.5);
-      gaze.breath = (calibrating || freezeGaze) ? 0 : (breathWave * 2 - 1);
-
-      // 2. Unified Wind Field (bounded against 1000Hz cursor teleport spikes)
+      // 1. Unified Wind Field (bounded against 1000Hz cursor teleport spikes)
       windState.gustBoost *= Math.exp(-2.2 * dt);
       const rawVx = clamp((pointer.x - pointer.prevX) / dt, -5000, 5000);
       pointer.prevX = pointer.x;
@@ -2488,35 +2398,15 @@
         windState.cursorWake * config.wind.cursorDraft;
       windState.current = 1.65 * Math.tanh(rawWind / 1.65);
 
-      // 3. 2.5D Head Depth Shift + Inertial Head Acceleration for Earrings
-      const pSmooth = 1 - Math.exp(-5.5 * dt);
-      let targetU = 0, targetV = 0;
-      if (!calibrating && !freezeGaze && config.global.depthParallax > 0.005) {
-        const normX = clamp((pointer.x / vw - 0.5) * 2, -1, 1);
-        const normY = clamp((pointer.y / vh - 0.5) * 2, -1, 1);
-        const maxU = 0.0075 * config.global.depthParallax;
-        targetU = normX * maxU;
-        targetV = normY * maxU * 0.65;
-      }
-      const prevU = gaze.headShiftU;
-      gaze.headShiftU += (targetU - gaze.headShiftU) * pSmooth;
-      gaze.headShiftV += (targetV - gaze.headShiftV) * pSmooth;
-
-      const curVelU = (gaze.headShiftU - prevU) / dt;
-      const prevVelU = gaze.prevHeadShiftU;
-      gaze.prevHeadShiftU = curVelU;
-      gaze.headAccelX = clamp((curVelU - prevVelU) / dt, -3.0, 3.0);
-
-      // 4. 2.5D Coupled Swing-Twist Pendulums (Symplectic Euler — Unconditionally Stable)
+      // 2. 2.5D Coupled Swing-Twist Pendulums (Symplectic Euler — Unconditionally Stable)
       config.accessories.forEach((acc, i) => {
         const pend = pendulums[i];
         if (!acc.enabled) { pend.angle *= 0.85; pend.vel = 0; pend.twist *= 0.85; pend.twistVel = 0; return; }
 
         const omega0 = 5.4 + i * 0.25;
         const zeta = 0.21;
-        const inertiaTorque = -gaze.headAccelX * 1.15;
         const windTorque = -windState.current * 4.5;
-        const accel = -(omega0 * omega0) * Math.sin(pend.angle) - 2 * zeta * omega0 * pend.vel + (windTorque + inertiaTorque) * acc.swingGain;
+        const accel = -(omega0 * omega0) * Math.sin(pend.angle) - 2 * zeta * omega0 * pend.vel + windTorque * acc.swingGain;
 
         pend.vel = clamp(pend.vel + accel * dt, -4.5, 4.5);
         pend.angle += pend.vel * dt;
@@ -2666,7 +2556,6 @@
 
         gl.uniform2f(glState.u.uFaceCenter, fm.fx, fm.fy);
         gl.uniform2f(glState.u.uFaceRadii, fm.faceRx, fm.faceRy);
-        gl.uniform2f(glState.u.uHeadShift, gaze.headShiftU, gaze.headShiftV);
         gl.uniform1f(glState.u.uTime, now * 0.001);
         gl.uniform1f(glState.u.uWindStrength, config.wind.strength);
         gl.uniform1f(glState.u.uWindBias, config.wind.bias);
@@ -2682,12 +2571,7 @@
         ctx.drawImage(pool.glCanvas, box.x, box.y, box.w, box.h);
       } else {
         // Automatic zero-crash Canvas2D fallback when WebGL2 unavailable/lost
-        ctx.drawImage(
-          pool.baseCanvas,
-          box.x + gaze.headShiftU * box.w,
-          box.y + gaze.headShiftV * box.h,
-          box.w, box.h
-        );
+        ctx.drawImage(pool.baseCanvas, box.x, box.y, box.w, box.h);
       }
     }
 
