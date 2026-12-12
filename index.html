@@ -480,8 +480,8 @@
     const STORAGE_KEY = 'portraitMotionRig_v4';
     const REDUCED_MOTION = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     const ALLOWED_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/avif']);
-    const MAX_FILE_BYTES = 25 * 1024 * 1024; // 25 MB DoS guard
-    const MAX_PIXELS = 64_000_000;           // 64 MP decompression-bomb guard
+    const MAX_FILE_BYTES = 100 * 1024 * 1024; // 100 MB safety cap
+    const MAX_PIXELS = 256_000_000;           // 256 MP (16K×16K) cap; downscaled to MAX_WORK_DIM
     const MAX_WORK_DIM = 1800;               // Crisp quality + fast GPU/CPU budget
     const MASK_SIZE = 128;                   // 16KB soft hair & depth mask
     const MIN_ZOOM = 0.25;
@@ -1662,8 +1662,8 @@
     }
 
     function commitLoadedBitmap(source, naturalW, naturalH, isUserDrop) {
-      if (naturalW < 16 || naturalH < 16 || naturalW * naturalH > MAX_PIXELS) {
-        showToast('Image dimensions out of safe bounds (16px – 64MP).', true);
+      if (!Number.isFinite(naturalW) || !Number.isFinite(naturalH) || naturalW < 1 || naturalH < 1 || naturalW * naturalH > MAX_PIXELS) {
+        showToast(`Image dimensions out of bounds (${naturalW}×${naturalH}, max 256MP).`, true);
         return;
       }
 
@@ -1703,7 +1703,7 @@
         return;
       }
       if (file.size > MAX_FILE_BYTES) {
-        showToast('File exceeds 25 MB safety limit.', true);
+        showToast('File exceeds 100 MB safety limit.', true);
         return;
       }
 
@@ -1711,8 +1711,10 @@
         let bmp = null;
         try {
           bmp = await createImageBitmap(file);
-          commitLoadedBitmap(bmp, bmp.width, bmp.height, true);
-          return;
+          if (bmp.width > 0 && bmp.height > 0) {
+            commitLoadedBitmap(bmp, bmp.width, bmp.height, true);
+            return;
+          }
         } catch (_) {
           // Fall back cleanly to Image element below
         } finally {
