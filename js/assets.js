@@ -1,8 +1,9 @@
 import {
-  ALLOWED_MIMES, SVG_MIME, MAX_FILE_BYTES, MAX_PIXELS, MAX_WORK_DIM, MASK_SIZE,
+  ALLOWED_MIMES, SVG_MIME, MAX_FILE_BYTES, MAX_PIXELS,
+  STANDARD_WORK_DIM, HIGH_RES_WORK_DIM, MASK_SIZE,
   clamp, smoothstep, median, luma
 } from './config.js';
-import { state, pool, assets, hooks } from './state.js';
+import { state, pool, assets, glState, hooks } from './state.js';
 import { getFaceMetrics, ellipseDist, computeDrawRect, resetView } from './geometry.js';
 import { uploadGLBaseTexture, uploadGLMaskTexture } from './webgl.js';
 
@@ -10,6 +11,11 @@ const BLOCKED_SVG_TAGS = new Set(['script', 'foreignobject', 'iframe', 'object',
 const SAFE_SVG_REF = /^(?:#|data:image\/(?:png|jpeg|webp|gif|avif)[;,])/i;
 const UNSAFE_CSS_URL = /url\(\s*['"]?\s*(?!#|data:image\/(?:png|jpeg|webp|gif|avif)[;,])[^)]*\)/gi;
 const SVG_UNIT_FACTORS = { px: 1, pt: 96 / 72, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4 };
+
+function getTargetWorkDim() {
+  const gpuMax = glState.maxTexSize || HIGH_RES_WORK_DIM;
+  return state.config.global.highRes ? Math.min(HIGH_RES_WORK_DIM, gpuMax) : STANDARD_WORK_DIM;
+}
 
 function parseSvgLength(raw) {
   if (!raw) return 0;
@@ -21,7 +27,7 @@ function parseSvgLength(raw) {
 }
 
 // Strips active/external SVG content to prevent XSS and canvas tainting, then enforces crisp raster bounds
-async function prepareSvgBlob(file) {
+async function prepareSvgBlob(file, targetDim) {
   const text = await file.text();
   const doc = new DOMParser().parseFromString(text, SVG_MIME);
   const root = doc.documentElement;
@@ -62,8 +68,8 @@ async function prepareSvgBlob(file) {
   const attrW = parseSvgLength(root.getAttribute('width'));
   const attrH = parseSvgLength(root.getAttribute('height'));
 
-  let baseW = MAX_WORK_DIM;
-  let baseH = MAX_WORK_DIM;
+  let baseW = targetDim;
+  let baseH = targetDim;
   if (attrW > 0 && attrH > 0) {
     baseW = attrW;
     baseH = attrH;
@@ -73,7 +79,7 @@ async function prepareSvgBlob(file) {
     baseH = vb[3];
   }
 
-  const scale = MAX_WORK_DIM / Math.max(baseW, baseH);
+  const scale = targetDim / Math.max(baseW, baseH);
   const outW = Math.max(16, Math.round(baseW * scale));
   const outH = Math.max(16, Math.round(baseH * scale));
   root.setAttribute('width', String(outW));
@@ -390,7 +396,8 @@ export function buildHairMask128() {
   // Dilate only into empty void so inverse-mapped tips move cleanly without pulling face/neck pixels
   const dilW = new Float32Array(rawW);
   const dilFlex = new Float32Array(rawFlex);
-  for (let pass = 0; pass < 4; pass++) {
+  const dilPasses = Math.round(4 * (N / 128));
+  for (let pass = 0; pass < dilPasses; pass++) {
     const srcW = new Float32Array(dilW);
     const srcF = new Float32Array(dilFlex);
     for (let y = 1; y < N - 1; y++) {
@@ -400,8 +407,8 @@ export function buildHairMask128() {
         let bestW = srcW[i];
         let bestF = srcF[i];
         for (const nb of [i - 1, i + 1, i - N, i + N]) {
-          if (srcW[nb] * 0.88 > bestW) {
-            bestW = srcW[nb] * 0.88;
+          if (srcW[nb] * 0.90 > bestW) {
+            bestW = srcW[nb] * 0.90;
             bestF = srcF[nb];
           }
         }
@@ -725,13 +732,15 @@ export function rebuildAllAssets(resetBrush = false) {
   hooks.updateStatusBadge();
 }
 
-function commitLoadedBitmap(source, naturalW, naturalH, isUserDrop, isSvg = false) {
+function commitLoadedBitmap(source, naturalW, naturalH, opts = {}) {
+  const { isUserDrop = false, isSvg = false, preserveView = false, preserveBrush = false } = opts;
   if (!Number.isFinite(naturalW) || !Number.isFinite(naturalH) || naturalW < 1 || naturalH < 1 || naturalW * naturalH > MAX_PIXELS) {
     hooks.showToast(`Image dimensions out of bounds (${naturalW}×${naturalH}, max 256MP).`, true);
     return;
   }
 
-  const scale = Math.min(1, MAX_WORK_DIM / Math.max(naturalW, naturalH));
+  const targetDim = getTargetWorkDim();
+  const scale = Math.min(1, targetDim / Math.max(naturalW, naturalH));
   const workW = Math.max(16, Math.round(naturalW * scale));
   const workH = Math.max(16, Math.round(naturalH * scale));
 
@@ -742,6 +751,8 @@ function commitLoadedBitmap(source, naturalW, naturalH, isUserDrop, isSvg = fals
   pool.srcCanvas.height = workH;
   const sCtx = pool.srcCanvas.getContext('2d', { willReadFrequently: true });
   sCtx.clearRect(0, 0, workW, workH);
+  sCtx.imageSmoothingEnabled = true;
+  sCtx.imageSmoothingQuality = 'high';
   sCtx.drawImage(source, 0, 0, workW, workH);
   assets.srcPixels = sCtx.getImageData(0, 0, workW, workH).data;
 
@@ -756,8 +767,8 @@ function commitLoadedBitmap(source, naturalW, naturalH, isUserDrop, isSvg = fals
   }
 
   computeDrawRect();
-  rebuildAllAssets(true);
-  resetView(true);
+  rebuildAllAssets(!preserveBrush);
+  if (!preserveView) resetView(true);
   hooks.hideDropzone();
 }
 
@@ -775,6 +786,44 @@ function loadBlobViaImage(blob, onLoad, onError) {
   img.src = objUrl;
 }
 
+async function decodeAndCommitFile(file, opts) {
+  const isSvg = file.type === SVG_MIME || (!file.type && /\.svg$/i.test(file.name));
+  if (isSvg) {
+    const prepared = await prepareSvgBlob(file, getTargetWorkDim());
+    if (!prepared) {
+      hooks.showToast('Could not parse SVG file.', true);
+      return;
+    }
+    loadBlobViaImage(
+      prepared.blob,
+      (img) => commitLoadedBitmap(img, prepared.width, prepared.height, { ...opts, isSvg: true }),
+      () => hooks.showToast('Could not render SVG image.', true)
+    );
+    return;
+  }
+
+  if (typeof createImageBitmap === 'function') {
+    let bmp = null;
+    try {
+      bmp = await createImageBitmap(file);
+      if (bmp.width > 0 && bmp.height > 0) {
+        commitLoadedBitmap(bmp, bmp.width, bmp.height, { ...opts, isSvg: false });
+        return;
+      }
+    } catch (_) {
+      // Fall back to HTMLImageElement decoding below
+    } finally {
+      if (bmp && typeof bmp.close === 'function') bmp.close();
+    }
+  }
+
+  loadBlobViaImage(
+    file,
+    (img) => commitLoadedBitmap(img, img.naturalWidth, img.naturalHeight, { ...opts, isSvg: false }),
+    () => hooks.showToast('Could not decode image file.', true)
+  );
+}
+
 export async function handleFile(file) {
   if (!file) return;
   const isSvg = file.type === SVG_MIME || (!file.type && /\.svg$/i.test(file.name));
@@ -787,44 +836,28 @@ export async function handleFile(file) {
     return;
   }
 
-  if (isSvg) {
-    const prepared = await prepareSvgBlob(file);
-    if (!prepared) {
-      hooks.showToast('Could not parse SVG file.', true);
-      return;
-    }
-    loadBlobViaImage(
-      prepared.blob,
-      (img) => commitLoadedBitmap(img, prepared.width, prepared.height, true, true),
-      () => hooks.showToast('Could not render SVG image.', true)
-    );
-    return;
-  }
+  assets.lastFile = file;
+  assets.lastDefaultImg = null;
+  await decodeAndCommitFile(file, { isUserDrop: true, preserveView: false, preserveBrush: false });
+}
 
-  if (typeof createImageBitmap === 'function') {
-    let bmp = null;
-    try {
-      bmp = await createImageBitmap(file);
-      if (bmp.width > 0 && bmp.height > 0) {
-        commitLoadedBitmap(bmp, bmp.width, bmp.height, true, false);
-        return;
-      }
-    } catch (_) {
-      // Fall back to HTMLImageElement decoding below
-    } finally {
-      if (bmp && typeof bmp.close === 'function') bmp.close();
-    }
+export async function reloadCurrentImage() {
+  if (!state.hasImage) return;
+  const opts = { isUserDrop: false, preserveView: true, preserveBrush: true };
+  if (assets.lastFile) {
+    await decodeAndCommitFile(assets.lastFile, opts);
+  } else if (assets.lastDefaultImg) {
+    const img = assets.lastDefaultImg;
+    commitLoadedBitmap(img, img.naturalWidth, img.naturalHeight, { ...opts, isSvg: false });
   }
-
-  loadBlobViaImage(
-    file,
-    (img) => commitLoadedBitmap(img, img.naturalWidth, img.naturalHeight, true, false),
-    () => hooks.showToast('Could not decode image file.', true)
-  );
 }
 
 export function loadDefaultPortrait() {
   const defImg = new Image();
-  defImg.onload = () => commitLoadedBitmap(defImg, defImg.naturalWidth, defImg.naturalHeight, false, false);
+  defImg.onload = () => {
+    assets.lastDefaultImg = defImg;
+    assets.lastFile = null;
+    commitLoadedBitmap(defImg, defImg.naturalWidth, defImg.naturalHeight, { isUserDrop: false, isSvg: false });
+  };
   defImg.src = './portrait.png';
 }

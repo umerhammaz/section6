@@ -17,6 +17,7 @@ export const state = {
   brushMode: 'off',
   brushRadius: 9,
   freezeGaze: false,
+  compareOriginal: false,
   xrayOpacity: 1.0,
   showDebugMasks: true,
   drag: null,
@@ -47,6 +48,8 @@ export const assets = {
   workH: 0,
   hasAlpha: false,
   isSvg: false,
+  lastFile: null,
+  lastDefaultImg: null,
   srcPixels: null,
   bgColor: [0, 0, 0],
   fgMask: null,
@@ -87,6 +90,9 @@ export const glState = {
   vao: null,
   texBase: null,
   texMask: null,
+  maxTexSize: 4096,
+  anisoExt: null,
+  maxAniso: 1,
   u: {}
 };
 

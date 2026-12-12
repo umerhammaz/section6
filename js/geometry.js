@@ -82,7 +82,8 @@ export function getEyeHandles(eyeKey) {
 export function resizeViewport() {
   state.vw = Math.max(1, window.innerWidth);
   state.vh = Math.max(1, window.innerHeight);
-  state.dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const maxDpr = state.config.global.highRes ? 3 : 2;
+  state.dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
   canvas.width = Math.round(state.vw * state.dpr);
   canvas.height = Math.round(state.vh * state.dpr);
   ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);

@@ -21,6 +21,7 @@
 
   <div id="hint">
     <button id="btnCalibrate">Calibrate [C]</button>
+    <button id="btnCompare" title="Show untouched original image [O]">Original [O]</button>
     <button id="btnGust">Wind Gust [G]</button>
     <button id="btnBlink">Blink [B]</button>
     <button id="btnZoomOut" title="Zoom Out [-]">−</button>
@@ -153,6 +154,20 @@
       </div>
 
       <div id="globalControls" class="tab-pane">
+        <div class="section-title">Quality &amp; Effect Controls</div>
+        <div class="check-row">
+          <label for="chkHighRes">High-Res Crisp Mode (4K + Mipmaps)</label>
+          <input id="chkHighRes" type="checkbox" checked />
+        </div>
+        <div class="check-row">
+          <label for="chkEnableEyes">Enable Animated Eyes</label>
+          <input id="chkEnableEyes" type="checkbox" checked />
+        </div>
+        <div class="check-row">
+          <label for="chkEnableHair">Enable Hair Wind Warp</label>
+          <input id="chkEnableHair" type="checkbox" checked />
+        </div>
+
         <div class="section-title">Photorealistic Eye Optics</div>
         <div class="row"><label>Photo Iris Blend <span class="val" id="v_photoIrisMix"></span></label><input data-global="photoIrisMix" type="range" min="0" max="1" step="0.02" /></div>
         <div class="row"><label>Lid Gaze-Follow <span class="val" id="v_lidFollow"></span></label><input data-global="lidFollow" type="range" min="0" max="1.4" step="0.05" /></div>

@@ -5,9 +5,10 @@ export const SVG_MIME = 'image/svg+xml';
 export const ALLOWED_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/avif', SVG_MIME]);
 export const MAX_FILE_BYTES = 100 * 1024 * 1024;
 export const MAX_PIXELS = 256_000_000;
-export const MAX_WORK_DIM = 1800;
+export const STANDARD_WORK_DIM = 1800;
+export const HIGH_RES_WORK_DIM = 4096;
 export const MAX_JSON_BYTES = 32768;
-export const MASK_SIZE = 128;
+export const MASK_SIZE = 256;
 export const MIN_ZOOM = 0.25;
 export const MAX_ZOOM = 8.0;
 export const ZOOM_STEP = 1.22;
@@ -49,6 +50,7 @@ export const ACC_SCHEMA = {
 export const WIND_SCHEMA = { strength: [0, 2.0], bias: [-0.8, 0.8], cursorDraft: [0, 1.5] };
 export const HAIR_SCHEMA = { sway: [0, 2.0], flyaways: [0, 1.6], sheen: [0, 1.5], sensitivity: [0.20, 1.80] };
 export const GLOBAL_SCHEMA = {
+  highRes: 'bool', enableEyes: 'bool', enableHairWarp: 'bool',
   photoIrisMix: [0, 1.0], lidFollow: [0, 1.4], lidFeather: [0, 3.5],
   lidShadow: [0, 1.5], irisGloss: [0, 0.90], headPitchDeg: [-20, 55],
   sensitivity: [0.4, 2.6], vergence: [0, 0.45], autoBlink: 'bool', idleSaccades: 'bool'
@@ -56,7 +58,7 @@ export const GLOBAL_SCHEMA = {
 
 export function createDefaultConfig() {
   return {
-    version: 4,
+    version: 5,
     backdrop: 'black',
     leftEye: {
       x: 0.4685, y: 0.4310, rx: 0.0425, ry: 0.0155, angle: -20.0,
@@ -81,7 +83,7 @@ export function createDefaultConfig() {
     },
     accessories: [
       {
-        enabled: true, pivotX: 0.5730, pivotY: 0.6845,
+        enabled: false, pivotX: 0.5730, pivotY: 0.6845,
         leftW: 0.028, rightW: 0.036, height: 0.106,
         swingGain: 1.0, twistGain: 0.85, sparkle: 0.95
       },
@@ -92,6 +94,9 @@ export function createDefaultConfig() {
       }
     ],
     global: {
+      highRes: true,
+      enableEyes: true,
+      enableHairWarp: true,
       photoIrisMix: 0.52,
       lidFollow: 0.85,
       lidFeather: 1.6,
@@ -140,6 +145,14 @@ export function sanitizeConfig(raw) {
   } else if (Array.isArray(raw.accessories)) {
     for (let i = 0; i < clean.accessories.length; i++) {
       if (raw.accessories[i]) applySchemaObject(clean.accessories[i], raw.accessories[i], ACC_SCHEMA);
+    }
+  }
+
+  // Disable legacy v3/v4 untouched default earring cutout so new uploads are not torn
+  if (!(Number(raw.version) >= 5)) {
+    const a0 = clean.accessories[0];
+    if (a0.enabled && Math.abs(a0.pivotX - 0.5730) < 0.0002 && Math.abs(a0.pivotY - 0.6845) < 0.0002) {
+      a0.enabled = false;
     }
   }
   return clean;

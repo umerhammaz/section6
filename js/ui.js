@@ -4,10 +4,10 @@ import {
   clamp, createDefaultConfig, sanitizeConfig, saveConfig
 } from './config.js';
 import { canvas, state, assets, cam, glState, hooks } from './state.js';
-import { zoomAtPoint, resetView, focusPreset } from './geometry.js';
+import { resizeViewport, zoomAtPoint, resetView, focusPreset } from './geometry.js';
 import { triggerBlink, triggerWindGust } from './physics.js';
 import {
-  handleFile, buildHairMask128, commitMaskCanvas,
+  handleFile, reloadCurrentImage, buildHairMask128, commitMaskCanvas,
   sampleEyeAppearances, rebuildBaseAndAccessories, rebuildAllAssets
 } from './assets.js';
 
@@ -23,6 +23,7 @@ const hairEarControlsEl = $('hairEarringControls');
 const globalControlsEl = $('globalControls');
 const btnMirror = $('btnMirror');
 const btnFreeze = $('btnFreeze');
+const btnCompare = $('btnCompare');
 const btnBackdrop = $('btnBackdrop');
 const btnZoomReset = $('btnZoomReset');
 const zoomSlider = $('zoomSlider');
@@ -63,10 +64,14 @@ export function updateStatusBadge() {
     statusBadge.textContent = 'No image';
     return;
   }
+  if (state.compareOriginal) {
+    statusBadge.textContent = `Original (${assets.workW}×${assets.workH})`;
+    return;
+  }
   const formatTag = assets.isSvg ? 'SVG · ' : '';
-  const alphaTag = assets.hasAlpha ? 'RGBA Transparent' : 'Opaque';
-  const gpuTag = glState.ready ? 'WebGL2' : 'C2D Fallback';
-  statusBadge.textContent = `${formatTag}${alphaTag} · ${gpuTag}`;
+  const alphaTag = assets.hasAlpha ? 'RGBA' : 'Opaque';
+  const gpuTag = glState.ready ? 'WebGL2' : 'C2D';
+  statusBadge.textContent = `${formatTag}${alphaTag} · ${assets.workW}×${assets.workH} · ${gpuTag}`;
 }
 
 export function syncZoomUI() {
@@ -130,6 +135,9 @@ export function syncPanelUI() {
     b.classList.toggle('active', Number(b.dataset.acc) === state.activeAccIdx);
   });
 
+  $('chkHighRes').checked = state.config.global.highRes;
+  $('chkEnableEyes').checked = state.config.global.enableEyes;
+  $('chkEnableHair').checked = state.config.global.enableHairWarp;
   $('chkBlink').checked = state.config.global.autoBlink;
   $('chkIdle').checked = state.config.global.idleSaccades;
   $('chkDebugMasks').checked = state.showDebugMasks;
@@ -152,6 +160,13 @@ export function selectTab(tabName) {
 export function toggleFreeze(force) {
   state.freezeGaze = force !== undefined ? force : !state.freezeGaze;
   btnFreeze.classList.toggle('active', state.freezeGaze);
+}
+
+export function toggleCompareOriginal(force) {
+  state.compareOriginal = force !== undefined ? force : !state.compareOriginal;
+  btnCompare.classList.toggle('active', state.compareOriginal);
+  btnCompare.textContent = state.compareOriginal ? 'Original: ON [O]' : 'Original [O]';
+  updateStatusBadge();
 }
 
 export function toggleCalibrate(force) {
@@ -213,6 +228,15 @@ export function initUI() {
     rebuildBaseAndAccessories();
     saveConfig(state.config);
   });
+  $('chkHighRes').addEventListener('change', async (e) => {
+    state.config.global.highRes = e.target.checked;
+    saveConfig(state.config);
+    resizeViewport();
+    await reloadCurrentImage();
+    showToast(e.target.checked ? 'High-Res Crisp Mode enabled (up to 4K)' : 'Standard Performance Mode (1800px)');
+  });
+  $('chkEnableEyes').addEventListener('change', (e) => { state.config.global.enableEyes = e.target.checked; saveConfig(state.config); });
+  $('chkEnableHair').addEventListener('change', (e) => { state.config.global.enableHairWarp = e.target.checked; saveConfig(state.config); });
   $('chkBlink').addEventListener('change', (e) => { state.config.global.autoBlink = e.target.checked; saveConfig(state.config); });
   $('chkIdle').addEventListener('change', (e) => { state.config.global.idleSaccades = e.target.checked; saveConfig(state.config); });
   $('chkDebugMasks').addEventListener('change', (e) => { state.showDebugMasks = e.target.checked; });
@@ -277,11 +301,17 @@ export function initUI() {
     syncPanelUI();
   });
 
-  $('btnResetAll').addEventListener('click', () => {
+  $('btnResetAll').addEventListener('click', async () => {
+    const prevHighRes = state.config.global.highRes;
     state.config = createDefaultConfig();
     if (assets.hasAlpha) state.config.backdrop = 'checker';
-    rebuildAllAssets(true);
     saveConfig(state.config);
+    if (prevHighRes !== state.config.global.highRes) {
+      resizeViewport();
+      await reloadCurrentImage();
+    } else {
+      rebuildAllAssets(true);
+    }
     syncPanelUI();
   });
 
@@ -295,14 +325,20 @@ export function initUI() {
     }
   });
 
-  $('btnImport').addEventListener('click', () => {
-    const text = window.prompt('Paste saved Config JSON (v3 or v4):');
+  $('btnImport').addEventListener('click', async () => {
+    const text = window.prompt('Paste saved Config JSON (v3–v5):');
     if (!text) return;
     if (text.length > MAX_JSON_BYTES) { showToast('Config JSON exceeds 32 KB limit.', true); return; }
     try {
+      const prevHighRes = state.config.global.highRes;
       state.config = sanitizeConfig(JSON.parse(text));
-      rebuildAllAssets(false);
       saveConfig(state.config);
+      if (prevHighRes !== state.config.global.highRes) {
+        resizeViewport();
+        await reloadCurrentImage();
+      } else {
+        rebuildAllAssets(false);
+      }
       syncPanelUI();
       showToast('Config imported & validated');
     } catch (_) {
@@ -322,6 +358,7 @@ export function initUI() {
   });
 
   $('btnCalibrate').addEventListener('click', () => toggleCalibrate());
+  btnCompare.addEventListener('click', () => toggleCompareOriginal());
   $('btnClose').addEventListener('click', () => toggleCalibrate(false));
   $('btnBlink').addEventListener('click', triggerBlink);
   $('btnGust').addEventListener('click', triggerWindGust);

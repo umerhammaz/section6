@@ -1,4 +1,5 @@
-import { state, pool, assets, windState, glState, hooks } from './state.js';
+import { clamp } from './config.js';
+import { state, pool, assets, cam, windState, glState, hooks } from './state.js';
 import { getFaceMetrics } from './geometry.js';
 
 const VS_SRC = `#version 300 es
@@ -132,6 +133,11 @@ export function initWebGL() {
     glState.vao = gl.createVertexArray();
     glState.texBase = makeTex();
     glState.texMask = makeTex();
+    glState.maxTexSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
+    glState.anisoExt = gl.getExtension('EXT_texture_filter_anisotropic');
+    glState.maxAniso = glState.anisoExt
+      ? Math.min(8, gl.getParameter(glState.anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1)
+      : 1;
     glState.u = {};
     for (const n of UNIFORM_NAMES) glState.u[n] = gl.getUniformLocation(prog, n);
     glState.ready = true;
@@ -145,14 +151,18 @@ export function initWebGL() {
 export function uploadGLBaseTexture() {
   if (!glState.ready || !assets.workW) return;
   const gl = glState.gl;
-  if (pool.glCanvas.width !== assets.workW || pool.glCanvas.height !== assets.workH) {
-    pool.glCanvas.width = assets.workW;
-    pool.glCanvas.height = assets.workH;
-  }
+  const highRes = state.config.global.highRes;
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, glState.texBase);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pool.baseCanvas);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, highRes ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+  if (highRes) {
+    gl.generateMipmap(gl.TEXTURE_2D);
+    if (glState.anisoExt) {
+      gl.texParameterf(gl.TEXTURE_2D, glState.anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, glState.maxAniso);
+    }
+  }
 }
 
 export function uploadGLMaskTexture() {
@@ -168,7 +178,21 @@ export function drawWebGLPortrait(now) {
   const gl = glState.gl;
   const fm = getFaceMetrics();
   const cfg = state.config;
-  gl.viewport(0, 0, pool.glCanvas.width, pool.glCanvas.height);
+  const box = state.drawRect;
+
+  // Match drawing buffer to screen pixels so WebGL2 hardware mipmaps handle downscaling cleanly
+  const desiredW = cfg.global.highRes
+    ? clamp(Math.ceil(box.w * cam.targetZ * state.dpr), 1, assets.workW)
+    : assets.workW;
+  const desiredH = cfg.global.highRes
+    ? clamp(Math.ceil(box.h * cam.targetZ * state.dpr), 1, assets.workH)
+    : assets.workH;
+  if (pool.glCanvas.width !== desiredW || pool.glCanvas.height !== desiredH) {
+    pool.glCanvas.width = desiredW;
+    pool.glCanvas.height = desiredH;
+  }
+
+  gl.viewport(0, 0, desiredW, desiredH);
   gl.clearColor(0, 0, 0, 0);
   gl.clear(gl.COLOR_BUFFER_BIT);
   gl.useProgram(glState.program);

@@ -104,6 +104,11 @@ canvas#stage {
   transition: background 0.15s, border-color 0.15s;
 }
 #hint button:hover { background: rgba(30, 41, 59, 0.9); border-color: rgba(255, 255, 255, 0.35); color: #fff; }
+#hint button.active {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(56, 189, 248, 0.78);
+  color: #bae6fd;
+}
 #statusBadge {
   padding: 4px 8px;
   border-radius: 5px;

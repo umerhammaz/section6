@@ -47,7 +47,7 @@ export function drawStageBackdrop() {
 
 function drawPortraitLayer(now) {
   const box = state.drawRect;
-  if (glState.ready) {
+  if (state.config.global.enableHairWarp && glState.ready) {
     drawWebGLPortrait(now);
     ctx.drawImage(pool.glCanvas, box.x, box.y, box.w, box.h);
   } else {
@@ -499,17 +499,27 @@ function drawCalibrationOverlay() {
 }
 
 export function renderPortraitScene(now) {
+  const g = state.config.global;
   ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = g.highRes ? 'high' : 'medium';
   ctx.translate(state.vw * 0.5 + cam.tx, state.vh * 0.5 + cam.ty);
   ctx.scale(cam.z, cam.z);
   ctx.translate(-state.vw * 0.5, -state.vh * 0.5);
 
-  drawPortraitLayer(now);
-  drawProceduralEye('leftEye', gaze.leftEye, 0);
-  drawProceduralEye('rightEye', gaze.rightEye, 1);
-  drawDynamicFlyaways(now);
-  drawAccessories(now);
-  drawCalibrationOverlay();
+  if (state.compareOriginal) {
+    const box = state.drawRect;
+    ctx.drawImage(pool.srcCanvas, box.x, box.y, box.w, box.h);
+  } else {
+    drawPortraitLayer(now);
+    if (g.enableEyes) {
+      drawProceduralEye('leftEye', gaze.leftEye, 0);
+      drawProceduralEye('rightEye', gaze.rightEye, 1);
+    }
+    if (g.enableHairWarp) drawDynamicFlyaways(now);
+    drawAccessories(now);
+    drawCalibrationOverlay();
+  }
 
   ctx.restore();
 }

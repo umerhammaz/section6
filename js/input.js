@@ -8,7 +8,7 @@ import { triggerBlink, triggerWindGust } from './physics.js';
 import {
   buildHairMask128, commitMaskCanvas, sampleEyeAppearances, rebuildBaseAndAccessories
 } from './assets.js';
-import { syncPanelUI, selectTab, toggleCalibrate, toggleFreeze, scheduleRebuild } from './ui.js';
+import { syncPanelUI, selectTab, toggleCalibrate, toggleFreeze, toggleCompareOriginal, scheduleRebuild } from './ui.js';
 
 const activeTouches = new Map();
 let pinchPrevDist = 0;
@@ -49,7 +49,7 @@ function applyHairBrushAt(baseX, baseY) {
   const N = MASK_SIZE;
   const cx = nx * N;
   const cy = ny * N;
-  const r = state.brushRadius;
+  const r = state.brushRadius * (N / 128);
   const x0 = clamp(Math.floor(cx - r), 0, N - 1);
   const x1 = clamp(Math.ceil(cx + r), 0, N - 1);
   const y0 = clamp(Math.floor(cy - r), 0, N - 1);
@@ -253,6 +253,7 @@ export function initInput() {
     if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
     const k = e.key.toLowerCase();
     if (k === 'c') toggleCalibrate();
+    if (k === 'o') toggleCompareOriginal();
     if (k === 'b') triggerBlink();
     if (k === 'g') triggerWindGust();
     if (k === 'f' && state.calibrating) toggleFreeze();
