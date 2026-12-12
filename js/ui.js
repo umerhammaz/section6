@@ -1,0 +1,331 @@
+import {
+  EYE_SCHEMA, ACC_SCHEMA, WIND_SCHEMA, HAIR_SCHEMA, GLOBAL_SCHEMA,
+  BG_LABELS, BG_ORDER, VALID_BACKDROPS, MIN_ZOOM, MAX_ZOOM, ZOOM_STEP, MAX_JSON_BYTES,
+  clamp, createDefaultConfig, sanitizeConfig, saveConfig
+} from './config.js';
+import { canvas, state, assets, cam, glState, hooks } from './state.js';
+import { zoomAtPoint, resetView, focusPreset } from './geometry.js';
+import { triggerBlink, triggerWindGust } from './physics.js';
+import {
+  handleFile, buildHairMask128, commitMaskCanvas,
+  sampleEyeAppearances, rebuildBaseAndAccessories, rebuildAllAssets
+} from './assets.js';
+
+const $ = (id) => document.getElementById(id);
+
+const dropzone = $('dropzone');
+const fileInput = $('fileInput');
+const panel = $('panel');
+const statusBadge = $('statusBadge');
+const toastEl = $('toast');
+const eyeControlsEl = $('eyeControls');
+const hairEarControlsEl = $('hairEarringControls');
+const globalControlsEl = $('globalControls');
+const btnMirror = $('btnMirror');
+const btnFreeze = $('btnFreeze');
+const btnBackdrop = $('btnBackdrop');
+const btnZoomReset = $('btnZoomReset');
+const zoomSlider = $('zoomSlider');
+const xraySlider = $('xrayOpacity');
+
+const ACC_GEOM_KEYS = new Set(['pivotX', 'pivotY', 'leftW', 'rightW', 'height']);
+const PREC_4_KEYS = new Set(['x', 'y', 'rx', 'ry', 'pivotX', 'pivotY']);
+const PREC_3_KEYS = new Set(['leftW', 'rightW', 'height']);
+
+let toastTimer = null;
+let rebuildTimer = null;
+
+export function showToast(msg, isError = false) {
+  toastEl.textContent = msg;
+  toastEl.classList.toggle('error', isError);
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2600);
+}
+
+export function scheduleRebuild(fn) {
+  clearTimeout(rebuildTimer);
+  rebuildTimer = setTimeout(fn, 45);
+}
+
+export function setBackdrop(mode) {
+  if (!VALID_BACKDROPS.has(mode)) return;
+  state.config.backdrop = mode;
+  btnBackdrop.textContent = 'Stage: ' + BG_LABELS[mode];
+  document.querySelectorAll('#bgPills .pill').forEach((p) => {
+    p.classList.toggle('active', p.dataset.bg === mode);
+  });
+  saveConfig(state.config);
+}
+
+export function updateStatusBadge() {
+  if (!state.hasImage) {
+    statusBadge.textContent = 'No image';
+    return;
+  }
+  const formatTag = assets.isSvg ? 'SVG · ' : '';
+  const alphaTag = assets.hasAlpha ? 'RGBA Transparent' : 'Opaque';
+  const gpuTag = glState.ready ? 'WebGL2' : 'C2D Fallback';
+  statusBadge.textContent = `${formatTag}${alphaTag} · ${gpuTag}`;
+}
+
+export function syncZoomUI() {
+  const pct = Math.round(cam.targetZ * 100) + '%';
+  btnZoomReset.textContent = pct;
+  $('v_zoom').textContent = pct;
+  zoomSlider.value = clamp(cam.targetZ, MIN_ZOOM, MAX_ZOOM);
+  document.querySelectorAll('.pill[data-zoom]').forEach((p) => {
+    p.classList.toggle('active', Math.abs(cam.targetZ - parseFloat(p.dataset.zoom)) < 0.20);
+  });
+}
+
+function fmtVal(prop, val) {
+  const n = Number(val);
+  if (PREC_4_KEYS.has(prop)) return n.toFixed(4);
+  if (PREC_3_KEYS.has(prop)) return n.toFixed(3);
+  if (prop === 'angle' || prop === 'headPitchDeg') return n.toFixed(1) + '°';
+  return n.toFixed(2);
+}
+
+const RANGE_GROUPS = [
+  {
+    root: eyeControlsEl, attr: 'prop', prefix: 'v_', schema: EYE_SCHEMA,
+    target: () => state.config[state.activeEyeKey],
+    onChange: () => scheduleRebuild(() => { sampleEyeAppearances(); buildHairMask128(); })
+  },
+  {
+    root: hairEarControlsEl, attr: 'wind', prefix: 'v_wind_', schema: WIND_SCHEMA,
+    target: () => state.config.wind
+  },
+  {
+    root: hairEarControlsEl, attr: 'hair', prefix: 'v_hair_', schema: HAIR_SCHEMA,
+    target: () => state.config.hair,
+    onChange: (p) => { if (p === 'sensitivity') scheduleRebuild(buildHairMask128); }
+  },
+  {
+    root: hairEarControlsEl, attr: 'accProp', selectorAttr: 'data-acc-prop', prefix: 'v_acc_', schema: ACC_SCHEMA,
+    target: () => state.config.accessories[state.activeAccIdx],
+    onChange: (p) => { if (ACC_GEOM_KEYS.has(p)) scheduleRebuild(rebuildBaseAndAccessories); }
+  },
+  {
+    root: globalControlsEl, attr: 'global', prefix: 'v_', schema: GLOBAL_SCHEMA,
+    target: () => state.config.global
+  }
+];
+
+export function syncPanelUI() {
+  for (const g of RANGE_GROUPS) {
+    const obj = g.target();
+    const sel = `input[${g.selectorAttr || 'data-' + g.attr}]`;
+    g.root.querySelectorAll(sel).forEach((inp) => {
+      const p = inp.dataset[g.attr];
+      inp.value = obj[p];
+      $(g.prefix + p).textContent = fmtVal(p, obj[p]);
+    });
+  }
+
+  btnMirror.textContent = state.activeEyeKey === 'leftEye' ? 'Mirror Shape → Right' : 'Mirror Shape → Left';
+  $('chkAccEnabled').checked = state.config.accessories[state.activeAccIdx].enabled;
+  document.querySelectorAll('[data-acc]').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.acc) === state.activeAccIdx);
+  });
+
+  $('chkBlink').checked = state.config.global.autoBlink;
+  $('chkIdle').checked = state.config.global.idleSaccades;
+  $('chkDebugMasks').checked = state.showDebugMasks;
+  btnBackdrop.textContent = 'Stage: ' + BG_LABELS[state.config.backdrop];
+  document.querySelectorAll('#bgPills .pill').forEach((p) => {
+    p.classList.toggle('active', p.dataset.bg === state.config.backdrop);
+  });
+}
+
+export function selectTab(tabName) {
+  state.activeTab = tabName;
+  if (tabName === 'leftEye' || tabName === 'rightEye') state.activeEyeKey = tabName;
+  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === tabName));
+  eyeControlsEl.classList.toggle('active', tabName === 'leftEye' || tabName === 'rightEye');
+  hairEarControlsEl.classList.toggle('active', tabName === 'hairEarring');
+  globalControlsEl.classList.toggle('active', tabName === 'global');
+  syncPanelUI();
+}
+
+export function toggleFreeze(force) {
+  state.freezeGaze = force !== undefined ? force : !state.freezeGaze;
+  btnFreeze.classList.toggle('active', state.freezeGaze);
+}
+
+export function toggleCalibrate(force) {
+  state.calibrating = force !== undefined ? force : !state.calibrating;
+  panel.classList.toggle('open', state.calibrating);
+  if (!state.calibrating) {
+    state.drag = null;
+    canvas.style.cursor = 'default';
+  }
+  syncPanelUI();
+}
+
+export function initUI() {
+  hooks.showToast = showToast;
+  hooks.setBackdrop = setBackdrop;
+  hooks.updateStatusBadge = updateStatusBadge;
+  hooks.syncZoomUI = syncZoomUI;
+  hooks.hideDropzone = () => dropzone.classList.add('hidden');
+
+  for (const g of RANGE_GROUPS) {
+    const sel = `input[${g.selectorAttr || 'data-' + g.attr}]`;
+    g.root.querySelectorAll(sel).forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const p = inp.dataset[g.attr];
+        const [lo, hi] = g.schema[p];
+        const obj = g.target();
+        obj[p] = clamp(parseFloat(inp.value), lo, hi);
+        $(g.prefix + p).textContent = fmtVal(p, obj[p]);
+        if (g.onChange) g.onChange(p);
+        saveConfig(state.config);
+      });
+    });
+  }
+
+  document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => selectTab(b.dataset.tab)));
+  document.querySelectorAll('#bgPills .pill').forEach((b) => b.addEventListener('click', () => setBackdrop(b.dataset.bg)));
+  btnBackdrop.addEventListener('click', () => {
+    setBackdrop(BG_ORDER[(BG_ORDER.indexOf(state.config.backdrop) + 1) % BG_ORDER.length]);
+  });
+
+  document.querySelectorAll('[data-brush]').forEach((b) => {
+    b.addEventListener('click', () => {
+      state.brushMode = b.dataset.brush;
+      document.querySelectorAll('[data-brush]').forEach((x) => x.classList.toggle('active', x === b));
+    });
+  });
+
+  $('brushSize').addEventListener('input', (e) => {
+    state.brushRadius = clamp(parseInt(e.target.value, 10) || 9, 3, 20);
+    $('v_brushSize').textContent = String(state.brushRadius);
+  });
+
+  document.querySelectorAll('[data-acc]').forEach((b) => {
+    b.addEventListener('click', () => { state.activeAccIdx = Number(b.dataset.acc); syncPanelUI(); });
+  });
+
+  $('chkAccEnabled').addEventListener('change', (e) => {
+    state.config.accessories[state.activeAccIdx].enabled = e.target.checked;
+    rebuildBaseAndAccessories();
+    saveConfig(state.config);
+  });
+  $('chkBlink').addEventListener('change', (e) => { state.config.global.autoBlink = e.target.checked; saveConfig(state.config); });
+  $('chkIdle').addEventListener('change', (e) => { state.config.global.idleSaccades = e.target.checked; saveConfig(state.config); });
+  $('chkDebugMasks').addEventListener('change', (e) => { state.showDebugMasks = e.target.checked; });
+
+  document.querySelectorAll('.pill[data-zoom]').forEach((p) => {
+    p.addEventListener('click', () => {
+      const z = parseFloat(p.dataset.zoom);
+      focusPreset(z, z > 3.1 ? 'active' : 'face');
+    });
+  });
+
+  $('btnZoomIn').addEventListener('click', () => zoomAtPoint(cam.targetZ * ZOOM_STEP));
+  $('btnZoomOut').addEventListener('click', () => zoomAtPoint(cam.targetZ / ZOOM_STEP));
+  btnZoomReset.addEventListener('click', () => resetView());
+  zoomSlider.addEventListener('input', () => {
+    const openCenterX = state.calibrating ? Math.max(180, (state.vw - 348) * 0.5) : state.vw * 0.5;
+    zoomAtPoint(parseFloat(zoomSlider.value) || 1, openCenterX, state.vh * 0.5);
+  });
+
+  btnFreeze.addEventListener('click', () => toggleFreeze());
+  xraySlider.addEventListener('input', () => {
+    state.xrayOpacity = clamp(parseFloat(xraySlider.value) || 0, 0, 1);
+    $('v_xray').textContent = Math.round(state.xrayOpacity * 100) + '%';
+  });
+
+  btnMirror.addEventListener('click', () => {
+    const src = state.config[state.activeEyeKey];
+    const dstKey = state.activeEyeKey === 'leftEye' ? 'rightEye' : 'leftEye';
+    const dst = state.config[dstKey];
+    dst.rx = src.rx; dst.ry = src.ry; dst.angle = -src.angle;
+    dst.upperArch = src.upperArch; dst.upperSkew = -src.upperSkew;
+    dst.lowerArch = src.lowerArch; dst.lowerSkew = -src.lowerSkew;
+    dst.irisScale = src.irisScale; dst.restX = -src.restX;
+    dst.restY = src.restY; dst.scleraTone = src.scleraTone;
+    sampleEyeAppearances();
+    buildHairMask128();
+    saveConfig(state.config);
+    selectTab(dstKey);
+  });
+
+  $('btnResetEye').addEventListener('click', () => {
+    state.config[state.activeEyeKey] = createDefaultConfig()[state.activeEyeKey];
+    sampleEyeAppearances();
+    buildHairMask128();
+    saveConfig(state.config);
+    syncPanelUI();
+  });
+
+  $('btnClearBrush').addEventListener('click', () => {
+    assets.userMaskDelta.fill(0);
+    commitMaskCanvas();
+    showToast('Hair brush strokes cleared');
+  });
+
+  $('btnResetHairEar').addEventListener('click', () => {
+    const def = createDefaultConfig();
+    state.config.wind = def.wind;
+    state.config.hair = def.hair;
+    state.config.accessories = def.accessories;
+    rebuildAllAssets(true);
+    saveConfig(state.config);
+    syncPanelUI();
+  });
+
+  $('btnResetAll').addEventListener('click', () => {
+    state.config = createDefaultConfig();
+    if (assets.hasAlpha) state.config.backdrop = 'checker';
+    rebuildAllAssets(true);
+    saveConfig(state.config);
+    syncPanelUI();
+  });
+
+  $('btnCopy').addEventListener('click', async () => {
+    const txt = JSON.stringify(state.config, null, 2);
+    try {
+      await navigator.clipboard.writeText(txt);
+      showToast('Config JSON copied to clipboard');
+    } catch (_) {
+      window.prompt('Copy your Config JSON:', txt);
+    }
+  });
+
+  $('btnImport').addEventListener('click', () => {
+    const text = window.prompt('Paste saved Config JSON (v3 or v4):');
+    if (!text) return;
+    if (text.length > MAX_JSON_BYTES) { showToast('Config JSON exceeds 32 KB limit.', true); return; }
+    try {
+      state.config = sanitizeConfig(JSON.parse(text));
+      rebuildAllAssets(false);
+      saveConfig(state.config);
+      syncPanelUI();
+      showToast('Config imported & validated');
+    } catch (_) {
+      showToast('Invalid JSON format.', true);
+    }
+  });
+
+  dropzone.addEventListener('click', () => fileInput.click());
+  $('btnLoad').addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', (e) => { handleFile(e.target.files[0]); e.target.value = ''; });
+  window.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('dragover'); });
+  window.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+  window.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('dragover');
+    handleFile(e.dataTransfer.files[0]);
+  });
+
+  $('btnCalibrate').addEventListener('click', () => toggleCalibrate());
+  $('btnClose').addEventListener('click', () => toggleCalibrate(false));
+  $('btnBlink').addEventListener('click', triggerBlink);
+  $('btnGust').addEventListener('click', triggerWindGust);
+  $('btnPanelGust').addEventListener('click', triggerWindGust);
+
+  syncPanelUI();
+}
