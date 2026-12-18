@@ -2,6 +2,7 @@ import { clamp } from './config.js';
 import { state } from './state.js';
 import { resizeViewport, updateCamera } from './geometry.js';
 import { initWebGL } from './webgl.js';
+import { initUniverse, stepUniverse } from './universe.js';
 import { loadDefaultPortrait } from './assets.js';
 import { updatePhysics } from './physics.js';
 import { buildCheckerPattern, drawStageBackdrop, renderPortraitScene } from './renderer.js';
@@ -9,6 +10,7 @@ import { initUI } from './ui.js';
 import { initInput } from './input.js';
 
 initWebGL();
+initUniverse();
 buildCheckerPattern();
 window.addEventListener('resize', resizeViewport);
 resizeViewport();
@@ -27,7 +29,8 @@ function tick(now) {
   lastTime = now;
 
   if (state.vw >= 2 && state.vh >= 2) {
-    drawStageBackdrop();
+    if (state.config.backdrop === 'universe') stepUniverse(dt);
+    drawStageBackdrop(now);
     if (state.hasImage && state.drawRect.w >= 2 && state.drawRect.h >= 2) {
       updateCamera(dt);
       updatePhysics(now, dt);

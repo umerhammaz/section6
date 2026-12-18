@@ -216,8 +216,9 @@ export function drawWebGLPortrait(now) {
   gl.uniform1f(glState.u.uMaxSwayU, (0.0115 * cfg.hair.sway) / Math.max(0.2, fm.aspect));
   gl.uniform1f(glState.u.uAspect, fm.aspect);
   gl.uniform1f(glState.u.uSheenGain, cfg.hair.sheen);
+  const effectiveAlpha = assets.hasAlpha || (cfg.bgLayer.subjectCutout && !!assets.fgMask);
   gl.uniform1f(glState.u.uWindCurrent, windState.current);
-  gl.uniform1f(glState.u.uHasAlpha, assets.hasAlpha ? 1.0 : 0.0);
+  gl.uniform1f(glState.u.uHasAlpha, effectiveAlpha ? 1.0 : 0.0);
 
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }

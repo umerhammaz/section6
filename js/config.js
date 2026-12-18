@@ -7,15 +7,21 @@ export const MAX_FILE_BYTES = 100 * 1024 * 1024;
 export const MAX_PIXELS = 256_000_000;
 export const STANDARD_WORK_DIM = 1800;
 export const HIGH_RES_WORK_DIM = 4096;
+export const MAX_SVG_BYTES = 8 * 1024 * 1024;
+export const MAX_SVG_NODES = 25000;
+export const MAX_BG_WORK_DIM = 2560;
+export const UNIVERSE_MAX_TEX_DIM = 1920;
 export const MAX_JSON_BYTES = 32768;
 export const MASK_SIZE = 256;
 export const MIN_ZOOM = 0.25;
 export const MAX_ZOOM = 8.0;
 export const ZOOM_STEP = 1.22;
 
-export const BG_LABELS = { transparent: 'Alpha', checker: 'Grid', black: 'Black', studio: 'Studio', light: 'Light' };
-export const BG_ORDER = ['black', 'studio', 'checker', 'transparent', 'light'];
+export const BG_LABELS = { transparent: 'Alpha', checker: 'Grid', black: 'Black', studio: 'Studio', light: 'Light', universe: 'Universe' };
+export const BG_ORDER = ['black', 'studio', 'checker', 'transparent', 'light', 'universe'];
 export const VALID_BACKDROPS = new Set(BG_ORDER);
+export const VALID_BG_FITS = new Set(['cover', 'portrait', 'contain']);
+export const VALID_BG_BLENDS = new Set(['source-over', 'screen', 'lighten', 'soft-light']);
 
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -55,10 +61,24 @@ export const GLOBAL_SCHEMA = {
   lidShadow: [0, 1.5], irisGloss: [0, 0.90], headPitchDeg: [-20, 55],
   sensitivity: [0.4, 2.6], vergence: [0, 0.45], autoBlink: 'bool', idleSaccades: 'bool'
 };
+export const UNIVERSE_SCHEMA = {
+  milkyWay: [0, 2.0], angle: [-180, 180], density: [0.2, 2.0],
+  twinkle: [0, 2.0], drift: [0, 2.5], parallax: [0, 1.5],
+  cursorWake: [0, 1.5], offsetX: [-4.0, 4.0], offsetY: [-4.0, 4.0]
+};
+export const BG_LAYER_SCHEMA = {
+  enabled: 'bool',
+  fit: { enum: VALID_BG_FITS },
+  blend: { enum: VALID_BG_BLENDS },
+  opacity: [0, 1.0], scale: [0.2, 4.0],
+  offsetX: [-1.0, 1.0], offsetY: [-1.0, 1.0],
+  rotation: [-180, 180], parallax: [0, 1.0],
+  blur: [0, 24], subjectCutout: 'bool'
+};
 
 export function createDefaultConfig() {
   return {
-    version: 5,
+    version: 6,
     backdrop: 'black',
     leftEye: {
       x: 0.4685, y: 0.4310, rx: 0.0425, ry: 0.0155, angle: -20.0,
@@ -107,6 +127,30 @@ export function createDefaultConfig() {
       vergence: 0.18,
       autoBlink: true,
       idleSaccades: true
+    },
+    universe: {
+      milkyWay: 1.15,
+      angle: -28,
+      density: 1.0,
+      twinkle: REDUCED_MOTION ? 0.15 : 0.9,
+      drift: REDUCED_MOTION ? 0.08 : 0.65,
+      parallax: 0.25,
+      cursorWake: REDUCED_MOTION ? 0.05 : 0.55,
+      offsetX: 0,
+      offsetY: 0
+    },
+    bgLayer: {
+      enabled: true,
+      fit: 'cover',
+      blend: 'source-over',
+      opacity: 1.0,
+      scale: 1.0,
+      offsetX: 0,
+      offsetY: 0,
+      rotation: 0,
+      parallax: 0.45,
+      blur: 0,
+      subjectCutout: false
     }
   };
 }
@@ -120,8 +164,13 @@ function applySchemaObject(target, source, schema) {
     if (rule === 'bool') {
       if (typeof raw === 'boolean') target[key] = raw;
     } else if (Array.isArray(rule)) {
-      const num = Number(raw);
-      if (Number.isFinite(num)) target[key] = clamp(num, rule[0], rule[1]);
+      // Guard against JS coercing null, '', false, and [] to 0
+      if (typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '')) {
+        const num = Number(raw);
+        if (Number.isFinite(num)) target[key] = clamp(num, rule[0], rule[1]);
+      }
+    } else if (rule && rule.enum) {
+      if (typeof raw === 'string' && rule.enum.has(raw)) target[key] = raw;
     }
   }
 }
@@ -138,6 +187,8 @@ export function sanitizeConfig(raw) {
   applySchemaObject(clean.wind, raw.wind, WIND_SCHEMA);
   applySchemaObject(clean.hair, raw.hair, HAIR_SCHEMA);
   applySchemaObject(clean.global, raw.global, GLOBAL_SCHEMA);
+  applySchemaObject(clean.universe, raw.universe, UNIVERSE_SCHEMA);
+  applySchemaObject(clean.bgLayer, raw.bgLayer, BG_LAYER_SCHEMA);
 
   // Backward compatibility with legacy v3 single-earring JSON
   if (raw.earring && typeof raw.earring === 'object' && !Array.isArray(raw.accessories)) {

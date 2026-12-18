@@ -1,5 +1,6 @@
 import {
   ALLOWED_MIMES, SVG_MIME, MAX_FILE_BYTES, MAX_PIXELS,
+  MAX_SVG_BYTES, MAX_SVG_NODES, MAX_BG_WORK_DIM,
   STANDARD_WORK_DIM, HIGH_RES_WORK_DIM, MASK_SIZE,
   clamp, smoothstep, median, luma
 } from './config.js';
@@ -7,7 +8,13 @@ import { state, pool, assets, glState, hooks } from './state.js';
 import { getFaceMetrics, ellipseDist, computeDrawRect, resetView } from './geometry.js';
 import { uploadGLBaseTexture, uploadGLMaskTexture } from './webgl.js';
 
-const BLOCKED_SVG_TAGS = new Set(['script', 'foreignobject', 'iframe', 'object', 'embed']);
+const BLOCKED_SVG_TAGS = new Set([
+  'script', 'foreignobject', 'iframe', 'object', 'embed',
+  'animate', 'animatetransform', 'animatemotion', 'set'
+]);
+const HEADER_SNIFF_BYTES = 65536;
+const ALPHA_PROBE_DIM = 32;
+let alphaProbeCanvas = null;
 const SAFE_SVG_REF = /^(?:#|data:image\/(?:png|jpeg|webp|gif|avif)[;,])/i;
 const UNSAFE_CSS_URL = /url\(\s*['"]?\s*(?!#|data:image\/(?:png|jpeg|webp|gif|avif)[;,])[^)]*\)/gi;
 const SVG_UNIT_FACTORS = { px: 1, pt: 96 / 72, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4 };
@@ -15,6 +22,107 @@ const SVG_UNIT_FACTORS = { px: 1, pt: 96 / 72, pc: 16, in: 96, cm: 96 / 2.54, mm
 function getTargetWorkDim() {
   const gpuMax = glState.maxTexSize || HIGH_RES_WORK_DIM;
   return state.config.global.highRes ? Math.min(HIGH_RES_WORK_DIM, gpuMax) : STANDARD_WORK_DIM;
+}
+
+function getBgTargetWorkDim() {
+  return Math.min(getTargetWorkDim(), MAX_BG_WORK_DIM);
+}
+
+// Inspects raster magic bytes and header dimensions to reject spoofed files and decompression bombs before decode
+async function inspectRasterHeader(file) {
+  let buf;
+  try {
+    buf = await file.slice(0, HEADER_SNIFF_BYTES).arrayBuffer();
+  } catch (_) {
+    return null;
+  }
+  const len = buf.byteLength;
+  if (len < 12) return null;
+  const dv = new DataView(buf);
+
+  // PNG: signature + IHDR chunk
+  if (
+    len >= 24 &&
+    dv.getUint32(0, false) === 0x89504E47 &&
+    dv.getUint32(4, false) === 0x0D0A1A0A &&
+    dv.getUint32(12, false) === 0x49484452
+  ) {
+    return { mime: 'image/png', width: dv.getUint32(16, false), height: dv.getUint32(20, false) };
+  }
+
+  // JPEG: SOI + SOF marker scan
+  if (dv.getUint8(0) === 0xFF && dv.getUint8(1) === 0xD8 && dv.getUint8(2) === 0xFF) {
+    let pos = 2;
+    while (pos + 2 <= len) {
+      while (pos < len && dv.getUint8(pos) === 0xFF) pos++;
+      if (pos >= len) break;
+      const marker = dv.getUint8(pos++);
+      if (marker === 0xD9 || marker === 0xDA || marker === 0x00) break;
+      if ((marker >= 0xD0 && marker <= 0xD7) || marker === 0x01) continue;
+      if (pos + 2 > len) break;
+      const segLen = dv.getUint16(pos, false);
+      if (segLen < 2) break;
+      if (marker >= 0xC0 && marker <= 0xCF && marker !== 0xC4 && marker !== 0xC8 && marker !== 0xCC) {
+        if (pos + 7 > len) break;
+        return { mime: 'image/jpeg', width: dv.getUint16(pos + 5, false), height: dv.getUint16(pos + 3, false) };
+      }
+      pos += segLen;
+    }
+    return { mime: 'image/jpeg', width: 0, height: 0 };
+  }
+
+  // WebP: RIFF....WEBP (VP8X / VP8L / VP8)
+  if (dv.getUint32(0, false) === 0x52494646 && dv.getUint32(8, false) === 0x57454250 && len >= 20) {
+    const tag = dv.getUint32(12, false);
+    if (tag === 0x56503858 && len >= 30) {
+      const w = 1 + dv.getUint8(24) + (dv.getUint8(25) << 8) + (dv.getUint8(26) << 16);
+      const h = 1 + dv.getUint8(27) + (dv.getUint8(28) << 8) + (dv.getUint8(29) << 16);
+      return { mime: 'image/webp', width: w, height: h };
+    }
+    if (tag === 0x5650384C && len >= 25 && dv.getUint8(20) === 0x2F) {
+      const b0 = dv.getUint8(21);
+      const b1 = dv.getUint8(22);
+      const b2 = dv.getUint8(23);
+      const b3 = dv.getUint8(24);
+      const w = 1 + (((b1 & 0x3F) << 8) | b0);
+      const h = 1 + (((b3 & 0x0F) << 10) | (b2 << 2) | ((b1 & 0xC0) >> 6));
+      return { mime: 'image/webp', width: w, height: h };
+    }
+    if (tag === 0x56503820 && len >= 30 && dv.getUint8(23) === 0x9D && dv.getUint8(24) === 0x01 && dv.getUint8(25) === 0x2A) {
+      return { mime: 'image/webp', width: dv.getUint16(26, true) & 0x3FFF, height: dv.getUint16(28, true) & 0x3FFF };
+    }
+    return { mime: 'image/webp', width: 0, height: 0 };
+  }
+
+  // AVIF / ISOBMFF ftyp brand check
+  if (dv.getUint32(4, false) === 0x66747970) {
+    const boxSize = Math.min(len, dv.getUint32(0, false) || len);
+    for (let pos = 8; pos + 4 <= boxSize; pos += 4) {
+      if (pos === 12) continue;
+      const brand = dv.getUint32(pos, false);
+      if (brand === 0x61766966 || brand === 0x61766973 || brand === 0x6D696631) {
+        return { mime: 'image/avif', width: 0, height: 0 };
+      }
+    }
+  }
+
+  return null;
+}
+
+function detectCanvasHasAlpha(srcCanvas) {
+  if (!alphaProbeCanvas) {
+    alphaProbeCanvas = document.createElement('canvas');
+    alphaProbeCanvas.width = ALPHA_PROBE_DIM;
+    alphaProbeCanvas.height = ALPHA_PROBE_DIM;
+  }
+  const pctx = alphaProbeCanvas.getContext('2d', { willReadFrequently: true });
+  pctx.clearRect(0, 0, ALPHA_PROBE_DIM, ALPHA_PROBE_DIM);
+  pctx.drawImage(srcCanvas, 0, 0, ALPHA_PROBE_DIM, ALPHA_PROBE_DIM);
+  const d = pctx.getImageData(0, 0, ALPHA_PROBE_DIM, ALPHA_PROBE_DIM).data;
+  for (let i = 3; i < d.length; i += 4) {
+    if (d[i] < 245) return true;
+  }
+  return false;
 }
 
 function parseSvgLength(raw) {
@@ -26,8 +134,9 @@ function parseSvgLength(raw) {
   return n * SVG_UNIT_FACTORS[(m[2] || 'px').toLowerCase()];
 }
 
-// Strips active/external SVG content to prevent XSS and canvas tainting, then enforces crisp raster bounds
+// Strips active/external SVG content to prevent XSS, DoS, and canvas tainting, then enforces crisp raster bounds
 async function prepareSvgBlob(file, targetDim) {
+  if (file.size > MAX_SVG_BYTES) return null;
   const text = await file.text();
   const doc = new DOMParser().parseFromString(text, SVG_MIME);
   const root = doc.documentElement;
@@ -35,7 +144,11 @@ async function prepareSvgBlob(file, targetDim) {
     return null;
   }
 
-  for (const el of [...doc.querySelectorAll('*')]) {
+  const allEls = [...doc.querySelectorAll('*')];
+  if (allEls.length > MAX_SVG_NODES) return null;
+
+  for (const el of allEls) {
+    if (!el.isConnected) continue;
     const tag = el.localName.toLowerCase();
     if (BLOCKED_SVG_TAGS.has(tag)) {
       el.remove();
@@ -53,7 +166,10 @@ async function prepareSvgBlob(file, targetDim) {
         el.removeAttribute(attr.name);
         continue;
       }
-      if (name === 'href' || name === 'xlink:href' || name === 'src') {
+      if (name === 'stddeviation') {
+        const nums = val.split(/[\s,]+/).map((n) => clamp(parseFloat(n) || 0, 0, 24));
+        el.setAttribute(attr.name, nums.join(' '));
+      } else if (name === 'href' || name === 'xlink:href' || name === 'src') {
         if (!SAFE_SVG_REF.test(val)) el.removeAttribute(attr.name);
       } else if (UNSAFE_CSS_URL.test(val)) {
         el.setAttribute(attr.name, val.replace(UNSAFE_CSS_URL, 'none'));
@@ -79,6 +195,9 @@ async function prepareSvgBlob(file, targetDim) {
     baseH = vb[3];
   }
 
+  if (Math.max(baseW, baseH) / Math.max(1e-3, Math.min(baseW, baseH)) > 20) {
+    return null;
+  }
   const scale = targetDim / Math.max(baseW, baseH);
   const outW = Math.max(16, Math.round(baseW * scale));
   const outH = Math.max(16, Math.round(baseH * scale));
@@ -720,7 +839,63 @@ export function rebuildBaseAndAccessories() {
     assets.charms[idx] = { valid: true, boxW: ew, boxH: eh, pivotLocalX, pivotLocalY };
   });
 
+  if (!assets.hasAlpha && state.config.bgLayer.subjectCutout && assets.fgMask) {
+    applyPortraitCutout(baseCtx, w, h);
+  }
+
   uploadGLBaseTexture();
+}
+
+// Applies non-destructive auto-matte cutout with 1px neighbor color decontamination to eliminate fringe halos
+function applyPortraitCutout(baseCtx, w, h) {
+  const fg = assets.fgMask;
+  const img = baseCtx.getImageData(0, 0, w, h);
+  const d = img.data;
+  const src = new Uint8ClampedArray(d);
+
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const p = row + x;
+      const a = fg[p];
+      const idx = p * 4;
+      if (a < 8) {
+        d[idx + 3] = 0;
+        continue;
+      }
+      const touchesBg =
+        (x > 0 && fg[p - 1] < 128) ||
+        (x < w - 1 && fg[p + 1] < 128) ||
+        (y > 0 && fg[p - w] < 128) ||
+        (y < h - 1 && fg[p + w] < 128);
+      if (touchesBg) {
+        let sumR = 0, sumG = 0, sumB = 0, cnt = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= h) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx;
+            if (nx < 0 || nx >= w) continue;
+            const np = ny * w + nx;
+            if (fg[np] >= 240) {
+              const ni = np * 4;
+              sumR += src[ni]; sumG += src[ni + 1]; sumB += src[ni + 2];
+              cnt++;
+            }
+          }
+        }
+        if (cnt > 0) {
+          d[idx]     = Math.round(sumR / cnt);
+          d[idx + 1] = Math.round(sumG / cnt);
+          d[idx + 2] = Math.round(sumB / cnt);
+        }
+        d[idx + 3] = Math.round(a * 0.72);
+      } else {
+        d[idx + 3] = a;
+      }
+    }
+  }
+  baseCtx.putImageData(img, 0, 0);
 }
 
 export function rebuildAllAssets(resetBrush = false) {
@@ -786,28 +961,48 @@ function loadBlobViaImage(blob, onLoad, onError) {
   img.src = objUrl;
 }
 
-async function decodeAndCommitFile(file, opts) {
+async function decodeImageFile(file, targetDim, isStale, onDecoded) {
   const isSvg = file.type === SVG_MIME || (!file.type && /\.svg$/i.test(file.name));
   if (isSvg) {
-    const prepared = await prepareSvgBlob(file, getTargetWorkDim());
+    const prepared = await prepareSvgBlob(file, targetDim);
+    if (isStale()) return;
     if (!prepared) {
-      hooks.showToast('Could not parse SVG file.', true);
+      hooks.showToast('SVG rejected (invalid, oversized, or too complex).', true);
       return;
     }
     loadBlobViaImage(
       prepared.blob,
-      (img) => commitLoadedBitmap(img, prepared.width, prepared.height, { ...opts, isSvg: true }),
-      () => hooks.showToast('Could not render SVG image.', true)
+      (img) => { if (!isStale()) onDecoded(img, prepared.width, prepared.height, true); },
+      () => { if (!isStale()) hooks.showToast('Could not render SVG image.', true); }
     );
+    return;
+  }
+
+  const header = await inspectRasterHeader(file);
+  if (isStale()) return;
+  if (!header) {
+    hooks.showToast('Unrecognized or corrupted image header.', true);
+    return;
+  }
+  if (header.width > 0 && header.height > 0 && header.width * header.height > MAX_PIXELS) {
+    hooks.showToast(`Image dimensions out of bounds (${header.width}×${header.height}, max 256MP).`, true);
     return;
   }
 
   if (typeof createImageBitmap === 'function') {
     let bmp = null;
     try {
-      bmp = await createImageBitmap(file);
+      const resizeOpts = header.width > 0 && header.height > 0 && Math.max(header.width, header.height) > targetDim
+        ? {
+            resizeWidth: Math.max(16, Math.round(header.width * (targetDim / Math.max(header.width, header.height)))),
+            resizeHeight: Math.max(16, Math.round(header.height * (targetDim / Math.max(header.width, header.height)))),
+            resizeQuality: 'high'
+          }
+        : undefined;
+      bmp = resizeOpts ? await createImageBitmap(file, resizeOpts) : await createImageBitmap(file);
+      if (isStale()) return;
       if (bmp.width > 0 && bmp.height > 0) {
-        commitLoadedBitmap(bmp, bmp.width, bmp.height, { ...opts, isSvg: false });
+        onDecoded(bmp, bmp.width, bmp.height, false);
         return;
       }
     } catch (_) {
@@ -817,44 +1012,126 @@ async function decodeAndCommitFile(file, opts) {
     }
   }
 
+  if (isStale()) return;
   loadBlobViaImage(
     file,
-    (img) => commitLoadedBitmap(img, img.naturalWidth, img.naturalHeight, { ...opts, isSvg: false }),
-    () => hooks.showToast('Could not decode image file.', true)
+    (img) => { if (!isStale()) onDecoded(img, img.naturalWidth, img.naturalHeight, false); },
+    () => { if (!isStale()) hooks.showToast('Could not decode image file.', true); }
   );
 }
 
-export async function handleFile(file) {
-  if (!file) return;
+function validateFileBasics(file) {
+  if (!file) return false;
   const isSvg = file.type === SVG_MIME || (!file.type && /\.svg$/i.test(file.name));
   if (!isSvg && !ALLOWED_MIMES.has(file.type)) {
     hooks.showToast('Unsupported format. Please use PNG, WebP, JPG, AVIF, or SVG.', true);
-    return;
+    return false;
   }
   if (file.size > MAX_FILE_BYTES) {
     hooks.showToast('File exceeds 100 MB safety limit.', true);
+    return false;
+  }
+  return true;
+}
+
+function commitBgBitmap(source, naturalW, naturalH, isSvg, isUserDrop) {
+  if (!Number.isFinite(naturalW) || !Number.isFinite(naturalH) || naturalW < 1 || naturalH < 1 || naturalW * naturalH > MAX_PIXELS) {
+    hooks.showToast(`BG dimensions out of bounds (${naturalW}×${naturalH}).`, true);
     return;
   }
+  const targetDim = getBgTargetWorkDim();
+  const scale = Math.min(1, targetDim / Math.max(naturalW, naturalH));
+  const workW = Math.max(16, Math.round(naturalW * scale));
+  const workH = Math.max(16, Math.round(naturalH * scale));
 
-  assets.lastFile = file;
-  assets.lastDefaultImg = null;
-  await decodeAndCommitFile(file, { isUserDrop: true, preserveView: false, preserveBrush: false });
+  pool.bgCanvas.width = workW;
+  pool.bgCanvas.height = workH;
+  const bCtx = pool.bgCanvas.getContext('2d');
+  bCtx.clearRect(0, 0, workW, workH);
+  bCtx.imageSmoothingEnabled = true;
+  bCtx.imageSmoothingQuality = 'high';
+  bCtx.drawImage(source, 0, 0, workW, workH);
+
+  assets.bgLayer.hasImage = true;
+  assets.bgLayer.hasAlpha = detectCanvasHasAlpha(pool.bgCanvas);
+  assets.bgLayer.isSvg = isSvg;
+  assets.bgLayer.workW = workW;
+  assets.bgLayer.workH = workH;
+  state.config.bgLayer.enabled = true;
+
+  if (isUserDrop) {
+    hooks.showToast(assets.bgLayer.hasAlpha
+      ? 'Transparent BG layer placed over stage!'
+      : 'BG layer loaded (adjust Opacity or Blend to reveal Universe)');
+  }
+  hooks.updateStatusBadge();
+  hooks.syncPanelUI();
+}
+
+export async function handleFile(file) {
+  if (!validateFileBasics(file)) return;
+  const gen = ++assets.portraitLoadGen;
+  const isStale = () => gen !== assets.portraitLoadGen;
+  await decodeImageFile(file, getTargetWorkDim(), isStale, (src, w, h, isSvg) => {
+    assets.lastFile = file;
+    assets.lastDefaultImg = null;
+    commitLoadedBitmap(src, w, h, { isUserDrop: true, isSvg, preserveView: false, preserveBrush: false });
+  });
+}
+
+export async function handleBgFile(file) {
+  if (!validateFileBasics(file)) return;
+  const gen = ++assets.bgLayer.loadGen;
+  const isStale = () => gen !== assets.bgLayer.loadGen;
+  await decodeImageFile(file, getBgTargetWorkDim(), isStale, (src, w, h, isSvg) => {
+    assets.bgLayer.lastFile = file;
+    commitBgBitmap(src, w, h, isSvg, true);
+  });
+}
+
+export function clearBgImage() {
+  assets.bgLayer.loadGen++;
+  assets.bgLayer.hasImage = false;
+  assets.bgLayer.hasAlpha = false;
+  assets.bgLayer.isSvg = false;
+  assets.bgLayer.workW = 0;
+  assets.bgLayer.workH = 0;
+  assets.bgLayer.lastFile = null;
+  pool.bgCanvas.width = 0;
+  pool.bgCanvas.height = 0;
+  if (state.stageMode === 'dragBg') state.stageMode = 'view';
+  hooks.updateStatusBadge();
+  hooks.syncPanelUI();
 }
 
 export async function reloadCurrentImage() {
-  if (!state.hasImage) return;
-  const opts = { isUserDrop: false, preserveView: true, preserveBrush: true };
-  if (assets.lastFile) {
-    await decodeAndCommitFile(assets.lastFile, opts);
-  } else if (assets.lastDefaultImg) {
-    const img = assets.lastDefaultImg;
-    commitLoadedBitmap(img, img.naturalWidth, img.naturalHeight, { ...opts, isSvg: false });
+  if (state.hasImage) {
+    const gen = ++assets.portraitLoadGen;
+    const isStale = () => gen !== assets.portraitLoadGen;
+    const opts = { isUserDrop: false, preserveView: true, preserveBrush: true };
+    if (assets.lastFile) {
+      await decodeImageFile(assets.lastFile, getTargetWorkDim(), isStale, (src, w, h, isSvg) => {
+        commitLoadedBitmap(src, w, h, { ...opts, isSvg });
+      });
+    } else if (assets.lastDefaultImg) {
+      const img = assets.lastDefaultImg;
+      commitLoadedBitmap(img, img.naturalWidth, img.naturalHeight, { ...opts, isSvg: false });
+    }
+  }
+  if (assets.bgLayer.hasImage && assets.bgLayer.lastFile) {
+    const gen = ++assets.bgLayer.loadGen;
+    const isStale = () => gen !== assets.bgLayer.loadGen;
+    await decodeImageFile(assets.bgLayer.lastFile, getBgTargetWorkDim(), isStale, (src, w, h, isSvg) => {
+      commitBgBitmap(src, w, h, isSvg, false);
+    });
   }
 }
 
 export function loadDefaultPortrait() {
+  const gen = ++assets.portraitLoadGen;
   const defImg = new Image();
   defImg.onload = () => {
+    if (gen !== assets.portraitLoadGen) return;
     assets.lastDefaultImg = defImg;
     assets.lastFile = null;
     commitLoadedBitmap(defImg, defImg.naturalWidth, defImg.naturalHeight, { isUserDrop: false, isSvg: false });

@@ -203,11 +203,13 @@ canvas#stage {
   color: #fca5a5;
 }
 
+#bgPills .pill { padding: 5px 2px; font-size: 9.8px; }
+
 .tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr 1.25fr 0.85fr;
-  padding: 7px 10px 0;
-  gap: 4px;
+  grid-template-columns: 0.92fr 0.98fr 1.15fr 0.72fr 1.05fr;
+  padding: 7px 8px 0;
+  gap: 2px;
   border-bottom: 1px solid var(--border-subtle);
 }
 .tab {
@@ -281,6 +283,30 @@ canvas#stage {
 .check-row input { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
 
 .action-row { display: flex; gap: 6px; margin-top: 9px; }
+.action-row--mb { margin-top: 6px; margin-bottom: 8px; }
+
+#bgDropzone {
+  border: 1px dashed rgba(255, 255, 255, 0.25);
+  border-radius: 8px;
+  padding: 12px 10px;
+  text-align: center;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-soft);
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+#bgDropzone small {
+  display: block;
+  margin-top: 3px;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+#bgDropzone:hover,
+#bgDropzone.dragover {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.1);
+}
 .btn {
   padding: 7px 8px;
   border-color: rgba(255, 255, 255, 0.16);

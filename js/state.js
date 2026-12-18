@@ -20,6 +20,7 @@ export const state = {
   compareOriginal: false,
   xrayOpacity: 1.0,
   showDebugMasks: true,
+  stageMode: 'view',
   drag: null,
   hoverHandle: null
 };
@@ -37,6 +38,8 @@ export const pool = {
   baseCanvas: makeCanvas(),
   maskCanvas: makeCanvas(MASK_SIZE, MASK_SIZE),
   glCanvas: makeCanvas(),
+  bgCanvas: makeCanvas(),
+  universeCanvas: makeCanvas(),
   eyeScratch: makeCanvas(256, 192),
   eyeMask: makeCanvas(256, 192),
   irisSprites: [makeCanvas(96, 96), makeCanvas(96, 96)],
@@ -48,8 +51,18 @@ export const assets = {
   workH: 0,
   hasAlpha: false,
   isSvg: false,
+  portraitLoadGen: 0,
   lastFile: null,
   lastDefaultImg: null,
+  bgLayer: {
+    hasImage: false,
+    hasAlpha: false,
+    isSvg: false,
+    workW: 0,
+    workH: 0,
+    lastFile: null,
+    loadGen: 0
+  },
   srcPixels: null,
   bgColor: [0, 0, 0],
   fgMask: null,
@@ -82,6 +95,14 @@ export const pendulums = [
   { angle: 0, vel: 0, twist: 0, twistVel: 0 },
   { angle: 0, vel: 0, twist: 0, twistVel: 0 }
 ];
+export const universeState = {
+  ready: false,
+  driftPhase: 0,
+  velX: 0,
+  velY: 0,
+  wakeX: 0,
+  wakeY: 0
+};
 
 export const glState = {
   gl: null,
@@ -102,5 +123,6 @@ export const hooks = {
   setBackdrop: () => {},
   updateStatusBadge: () => {},
   syncZoomUI: () => {},
+  syncPanelUI: () => {},
   hideDropzone: () => {}
 };

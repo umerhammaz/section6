@@ -1,5 +1,5 @@
 import { MASK_SIZE, ZOOM_STEP, clamp, smoothstep, saveConfig } from './config.js';
-import { canvas, state, assets, cam, pointer } from './state.js';
+import { canvas, state, assets, cam, pointer, universeState } from './state.js';
 import {
   uvToBasePos, screenToBase, baseToLocal, getEyeHandles,
   clampPan, zoomAtPoint, resetView
@@ -93,6 +93,25 @@ export function initInput() {
       return;
     }
 
+    if (state.activeTab === 'stageBg') {
+      if (state.stageMode === 'dragBg' && assets.bgLayer.hasImage) {
+        state.drag = { kind: 'dragBg', lastX: e.clientX, lastY: e.clientY };
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+        canvas.style.cursor = 'grabbing';
+        return;
+      }
+      if (state.stageMode === 'dragStars' && state.config.backdrop === 'universe') {
+        universeState.velX = 0;
+        universeState.velY = 0;
+        state.drag = { kind: 'dragStars', lastX: e.clientX, lastY: e.clientY };
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+        canvas.style.cursor = 'grabbing';
+        return;
+      }
+      startPan();
+      return;
+    }
+
     const base = screenToBase(e.clientX, e.clientY);
     if (state.activeTab === 'hairEarring' && state.brushMode !== 'off') {
       state.drag = { kind: 'brush' };
@@ -165,6 +184,33 @@ export function initInput() {
     }
 
     if (state.calibrating && state.drag) {
+      if (state.drag.kind === 'dragBg') {
+        const bg = state.config.bgLayer;
+        const effZ = Math.max(0.25, 1 + (cam.z - 1) * bg.parallax);
+        const dx = e.clientX - state.drag.lastX;
+        const dy = e.clientY - state.drag.lastY;
+        bg.offsetX = clamp(bg.offsetX + dx / (Math.max(state.vw, 1) * effZ), -1, 1);
+        bg.offsetY = clamp(bg.offsetY + dy / (Math.max(state.vh, 1) * effZ), -1, 1);
+        state.drag.lastX = e.clientX;
+        state.drag.lastY = e.clientY;
+        syncPanelUI();
+        return;
+      }
+      if (state.drag.kind === 'dragStars') {
+        const u = state.config.universe;
+        const invH = 1 / Math.max(state.vh, 1);
+        const dx = e.clientX - state.drag.lastX;
+        const dy = e.clientY - state.drag.lastY;
+        u.offsetX = clamp(u.offsetX - dx * invH, -4, 4);
+        u.offsetY = clamp(u.offsetY - dy * invH, -4, 4);
+        universeState.velX = clamp(-dx * invH * 22, -2.5, 2.5);
+        universeState.velY = clamp(-dy * invH * 22, -2.5, 2.5);
+        state.drag.lastX = e.clientX;
+        state.drag.lastY = e.clientY;
+        syncPanelUI();
+        return;
+      }
+
       const base = screenToBase(e.clientX, e.clientY);
       const box = state.drawRect;
 
@@ -214,6 +260,9 @@ export function initInput() {
       if (state.activeTab === 'hairEarring' && state.brushMode !== 'off') {
         state.hoverHandle = null;
         canvas.style.cursor = 'crosshair';
+      } else if (state.activeTab === 'stageBg' && state.stageMode !== 'view') {
+        state.hoverHandle = null;
+        canvas.style.cursor = 'grab';
       } else {
         const base = screenToBase(e.clientX, e.clientY);
         state.hoverHandle = findHitHandle(base.x, base.y);
@@ -233,8 +282,8 @@ export function initInput() {
       state.drag = null;
       if (kind === 'accPivot') { rebuildBaseAndAccessories(); saveConfig(state.config); }
       else if (kind === 'eye') { sampleEyeAppearances(); buildHairMask128(); saveConfig(state.config); }
-      else if (kind === 'brush') { saveConfig(state.config); }
-      canvas.style.cursor = state.hoverHandle
+      else if (kind === 'brush' || kind === 'dragBg' || kind === 'dragStars') { saveConfig(state.config); }
+      canvas.style.cursor = state.hoverHandle || (state.calibrating && state.activeTab === 'stageBg' && state.stageMode !== 'view')
         ? 'grab'
         : (state.calibrating && state.brushMode !== 'off' && state.activeTab === 'hairEarring' ? 'crosshair' : 'default');
     }

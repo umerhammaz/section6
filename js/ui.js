@@ -1,5 +1,6 @@
 import {
   EYE_SCHEMA, ACC_SCHEMA, WIND_SCHEMA, HAIR_SCHEMA, GLOBAL_SCHEMA,
+  UNIVERSE_SCHEMA, BG_LAYER_SCHEMA, VALID_BG_FITS, VALID_BG_BLENDS,
   BG_LABELS, BG_ORDER, VALID_BACKDROPS, MIN_ZOOM, MAX_ZOOM, ZOOM_STEP, MAX_JSON_BYTES,
   clamp, createDefaultConfig, sanitizeConfig, saveConfig
 } from './config.js';
@@ -7,7 +8,7 @@ import { canvas, state, assets, cam, glState, hooks } from './state.js';
 import { resizeViewport, zoomAtPoint, resetView, focusPreset } from './geometry.js';
 import { triggerBlink, triggerWindGust } from './physics.js';
 import {
-  handleFile, reloadCurrentImage, buildHairMask128, commitMaskCanvas,
+  handleFile, handleBgFile, clearBgImage, reloadCurrentImage, buildHairMask128, commitMaskCanvas,
   sampleEyeAppearances, rebuildBaseAndAccessories, rebuildAllAssets
 } from './assets.js';
 
@@ -21,6 +22,10 @@ const toastEl = $('toast');
 const eyeControlsEl = $('eyeControls');
 const hairEarControlsEl = $('hairEarringControls');
 const globalControlsEl = $('globalControls');
+const stageBgControlsEl = $('stageBgControls');
+const bgDropzone = $('bgDropzone');
+const bgFileInput = $('bgFileInput');
+const bgFileLabel = $('bgFileLabel');
 const btnMirror = $('btnMirror');
 const btnFreeze = $('btnFreeze');
 const btnCompare = $('btnCompare');
@@ -69,9 +74,10 @@ export function updateStatusBadge() {
     return;
   }
   const formatTag = assets.isSvg ? 'SVG · ' : '';
-  const alphaTag = assets.hasAlpha ? 'RGBA' : 'Opaque';
+  const alphaTag = assets.hasAlpha ? 'RGBA' : (state.config.bgLayer.subjectCutout ? 'Cutout' : 'Opaque');
   const gpuTag = glState.ready ? 'WebGL2' : 'C2D';
-  statusBadge.textContent = `${formatTag}${alphaTag} · ${assets.workW}×${assets.workH} · ${gpuTag}`;
+  const bgTag = assets.bgLayer.hasImage && state.config.bgLayer.enabled ? ' · +BG' : '';
+  statusBadge.textContent = `${formatTag}${alphaTag} · ${assets.workW}×${assets.workH} · ${gpuTag}${bgTag}`;
 }
 
 export function syncZoomUI() {
@@ -88,7 +94,9 @@ function fmtVal(prop, val) {
   const n = Number(val);
   if (PREC_4_KEYS.has(prop)) return n.toFixed(4);
   if (PREC_3_KEYS.has(prop)) return n.toFixed(3);
-  if (prop === 'angle' || prop === 'headPitchDeg') return n.toFixed(1) + '°';
+  if (prop === 'angle' || prop === 'headPitchDeg' || prop === 'rotation') return n.toFixed(1) + '°';
+  if (prop === 'blur') return n.toFixed(1) + 'px';
+  if (prop === 'opacity') return Math.round(n * 100) + '%';
   return n.toFixed(2);
 }
 
@@ -115,6 +123,14 @@ const RANGE_GROUPS = [
   {
     root: globalControlsEl, attr: 'global', prefix: 'v_', schema: GLOBAL_SCHEMA,
     target: () => state.config.global
+  },
+  {
+    root: stageBgControlsEl, attr: 'universe', prefix: 'v_uni_', schema: UNIVERSE_SCHEMA,
+    target: () => state.config.universe
+  },
+  {
+    root: stageBgControlsEl, attr: 'bgLayer', selectorAttr: 'data-bg-layer', prefix: 'v_bg_', schema: BG_LAYER_SCHEMA,
+    target: () => state.config.bgLayer
   }
 ];
 
@@ -141,6 +157,20 @@ export function syncPanelUI() {
   $('chkBlink').checked = state.config.global.autoBlink;
   $('chkIdle').checked = state.config.global.idleSaccades;
   $('chkDebugMasks').checked = state.showDebugMasks;
+  $('chkBgEnabled').checked = state.config.bgLayer.enabled;
+  $('chkSubjectCutout').checked = state.config.bgLayer.subjectCutout;
+  bgFileLabel.textContent = assets.bgLayer.hasImage
+    ? `${assets.bgLayer.hasAlpha ? 'Transparent' : 'Opaque'} BG (${assets.bgLayer.workW}×${assets.bgLayer.workH})`
+    : 'Drop Transparent BG Image Here';
+  document.querySelectorAll('[data-bg-fit]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.bgFit === state.config.bgLayer.fit);
+  });
+  document.querySelectorAll('[data-bg-blend]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.bgBlend === state.config.bgLayer.blend);
+  });
+  document.querySelectorAll('[data-stage-mode]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.stageMode === state.stageMode);
+  });
   btnBackdrop.textContent = 'Stage: ' + BG_LABELS[state.config.backdrop];
   document.querySelectorAll('#bgPills .pill').forEach((p) => {
     p.classList.toggle('active', p.dataset.bg === state.config.backdrop);
@@ -149,11 +179,13 @@ export function syncPanelUI() {
 
 export function selectTab(tabName) {
   state.activeTab = tabName;
+  if (tabName !== 'stageBg') state.stageMode = 'view';
   if (tabName === 'leftEye' || tabName === 'rightEye') state.activeEyeKey = tabName;
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === tabName));
   eyeControlsEl.classList.toggle('active', tabName === 'leftEye' || tabName === 'rightEye');
   hairEarControlsEl.classList.toggle('active', tabName === 'hairEarring');
   globalControlsEl.classList.toggle('active', tabName === 'global');
+  stageBgControlsEl.classList.toggle('active', tabName === 'stageBg');
   syncPanelUI();
 }
 
@@ -174,6 +206,7 @@ export function toggleCalibrate(force) {
   panel.classList.toggle('open', state.calibrating);
   if (!state.calibrating) {
     state.drag = null;
+    state.stageMode = 'view';
     canvas.style.cursor = 'default';
   }
   syncPanelUI();
@@ -184,6 +217,7 @@ export function initUI() {
   hooks.setBackdrop = setBackdrop;
   hooks.updateStatusBadge = updateStatusBadge;
   hooks.syncZoomUI = syncZoomUI;
+  hooks.syncPanelUI = syncPanelUI;
   hooks.hideDropzone = () => dropzone.classList.add('hidden');
 
   for (const g of RANGE_GROUPS) {
@@ -240,6 +274,63 @@ export function initUI() {
   $('chkBlink').addEventListener('change', (e) => { state.config.global.autoBlink = e.target.checked; saveConfig(state.config); });
   $('chkIdle').addEventListener('change', (e) => { state.config.global.idleSaccades = e.target.checked; saveConfig(state.config); });
   $('chkDebugMasks').addEventListener('change', (e) => { state.showDebugMasks = e.target.checked; });
+  $('chkBgEnabled').addEventListener('change', (e) => {
+    state.config.bgLayer.enabled = e.target.checked;
+    updateStatusBadge();
+    saveConfig(state.config);
+  });
+  $('chkSubjectCutout').addEventListener('change', (e) => {
+    state.config.bgLayer.subjectCutout = e.target.checked;
+    rebuildBaseAndAccessories();
+    updateStatusBadge();
+    saveConfig(state.config);
+  });
+  document.querySelectorAll('[data-stage-mode]').forEach((b) => {
+    b.addEventListener('click', () => {
+      state.stageMode = b.dataset.stageMode;
+      syncPanelUI();
+    });
+  });
+  document.querySelectorAll('[data-bg-fit]').forEach((b) => {
+    b.addEventListener('click', () => {
+      if (!VALID_BG_FITS.has(b.dataset.bgFit)) return;
+      state.config.bgLayer.fit = b.dataset.bgFit;
+      syncPanelUI();
+      saveConfig(state.config);
+    });
+  });
+  document.querySelectorAll('[data-bg-blend]').forEach((b) => {
+    b.addEventListener('click', () => {
+      if (!VALID_BG_BLENDS.has(b.dataset.bgBlend)) return;
+      state.config.bgLayer.blend = b.dataset.bgBlend;
+      syncPanelUI();
+      saveConfig(state.config);
+    });
+  });
+  bgDropzone.addEventListener('click', () => bgFileInput.click());
+  $('btnBgLoad').addEventListener('click', () => bgFileInput.click());
+  $('btnBgClear').addEventListener('click', () => { clearBgImage(); showToast('Custom BG layer removed'); });
+  bgFileInput.addEventListener('change', (e) => { handleBgFile(e.target.files[0]); e.target.value = ''; });
+  bgDropzone.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); bgDropzone.classList.add('dragover'); });
+  bgDropzone.addEventListener('dragleave', (e) => { e.stopPropagation(); bgDropzone.classList.remove('dragover'); });
+  bgDropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    bgDropzone.classList.remove('dragover');
+    handleBgFile(e.dataTransfer.files[0]);
+  });
+  $('btnResetBgLayer').addEventListener('click', () => {
+    const keepCutout = state.config.bgLayer.subjectCutout;
+    const keepEnabled = state.config.bgLayer.enabled;
+    state.config.bgLayer = { ...createDefaultConfig().bgLayer, enabled: keepEnabled, subjectCutout: keepCutout };
+    saveConfig(state.config);
+    syncPanelUI();
+  });
+  $('btnResetUniverse').addEventListener('click', () => {
+    state.config.universe = createDefaultConfig().universe;
+    saveConfig(state.config);
+    syncPanelUI();
+  });
 
   document.querySelectorAll('.pill[data-zoom]').forEach((p) => {
     p.addEventListener('click', () => {
@@ -354,6 +445,8 @@ export function initUI() {
   window.addEventListener('drop', (e) => {
     e.preventDefault();
     dropzone.classList.remove('dragover');
+    bgDropzone.classList.remove('dragover');
+    if (e.target && e.target.closest && e.target.closest('#bgDropzone')) return;
     handleFile(e.dataTransfer.files[0]);
   });
 

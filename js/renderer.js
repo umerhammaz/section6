@@ -3,6 +3,7 @@ import { ctx, state, pool, assets, cam, gaze, blink, windState, pendulums, glSta
 import { getFaceMetrics, uvToBasePos, getEyeHandles } from './geometry.js';
 import { drawWebGLPortrait } from './webgl.js';
 import { sampleAmbientWind } from './physics.js';
+import { drawUniverse } from './universe.js';
 
 export function buildCheckerPattern() {
   const pc = document.createElement('canvas');
@@ -17,11 +18,15 @@ export function buildCheckerPattern() {
   assets.checkerPattern = ctx.createPattern(pc, 'repeat');
 }
 
-export function drawStageBackdrop() {
+export function drawStageBackdrop(now = performance.now()) {
   const { vw, vh } = state;
   const mode = state.config.backdrop;
   ctx.clearRect(0, 0, vw, vh);
   if (mode === 'transparent') return;
+  if (mode === 'universe') {
+    drawUniverse(now);
+    return;
+  }
 
   if (mode === 'black') {
     ctx.fillStyle = '#000';
@@ -43,6 +48,52 @@ export function drawStageBackdrop() {
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, vw, vh);
   }
+}
+
+function drawCustomBackgroundLayer() {
+  const layer = assets.bgLayer;
+  const bg = state.config.bgLayer;
+  if (!layer.hasImage || !bg.enabled || bg.opacity <= 0.005 || layer.workW < 1 || layer.workH < 1) return;
+
+  const { vw, vh } = state;
+  const dr = state.drawRect;
+  const usePortraitBox = bg.fit === 'portrait' && state.hasImage && dr.w >= 2 && dr.h >= 2;
+  const refX = usePortraitBox ? dr.x : 0;
+  const refY = usePortraitBox ? dr.y : 0;
+  const refW = usePortraitBox ? dr.w : vw;
+  const refH = usePortraitBox ? dr.h : vh;
+
+  const fitScale = bg.fit === 'contain'
+    ? Math.min(refW / layer.workW, refH / layer.workH)
+    : Math.max(refW / layer.workW, refH / layer.workH);
+  const drawW = layer.workW * fitScale;
+  const drawH = layer.workH * fitScale;
+  const cx = refX + refW * 0.5;
+  const cy = refY + refH * 0.5;
+
+  const p = bg.parallax;
+  const effZ = 1 + (cam.z - 1) * p;
+  const effTx = cam.tx * p;
+  const effTy = cam.ty * p;
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = state.config.global.highRes ? 'high' : 'medium';
+  ctx.globalAlpha = bg.opacity;
+  ctx.globalCompositeOperation = bg.blend;
+  if (bg.blur > 0.2 && 'filter' in ctx) {
+    ctx.filter = `blur(${bg.blur}px)`;
+  }
+
+  ctx.translate(vw * 0.5 + effTx, vh * 0.5 + effTy);
+  ctx.scale(effZ, effZ);
+  ctx.translate(-vw * 0.5, -vh * 0.5);
+
+  ctx.translate(cx + bg.offsetX * vw, cy + bg.offsetY * vh);
+  ctx.rotate((bg.rotation * Math.PI) / 180);
+  ctx.scale(bg.scale, bg.scale);
+  ctx.drawImage(pool.bgCanvas, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+  ctx.restore();
 }
 
 function drawPortraitLayer(now) {
@@ -499,6 +550,7 @@ function drawCalibrationOverlay() {
 }
 
 export function renderPortraitScene(now) {
+  drawCustomBackgroundLayer();
   const g = state.config.global;
   ctx.save();
   ctx.imageSmoothingEnabled = true;

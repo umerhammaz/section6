@@ -51,6 +51,7 @@
         <button class="pill active" data-bg="black">Black</button>
         <button class="pill" data-bg="studio">Studio</button>
         <button class="pill" data-bg="light">Light</button>
+        <button class="pill" data-bg="universe" title="Vast Milky Way &amp; movable stars">Universe</button>
       </div>
       <div class="row row--tight">
         <label>Canvas Zoom <span class="val" id="v_zoom">100%</span></label>
@@ -67,6 +68,7 @@
       <button class="tab" data-tab="rightEye">Right Eye</button>
       <button class="tab" data-tab="hairEarring">Hair &amp; Ear</button>
       <button class="tab" data-tab="global">Global</button>
+      <button class="tab" data-tab="stageBg">Stage &amp; BG</button>
     </div>
 
     <div class="panel-body">
@@ -187,6 +189,74 @@
         <div class="check-row">
           <label for="chkIdle">Idle Micro-Saccades</label>
           <input id="chkIdle" type="checkbox" checked />
+        </div>
+      </div>
+
+      <div id="stageBgControls" class="tab-pane">
+        <div class="tip">
+          Layer stack: <b>Universe</b> behind, your <b>transparent BG image</b> in the middle, and the <b>portrait subject</b> untouched on top.
+        </div>
+
+        <div class="pill-row pill-row--mb">
+          <button class="pill active" data-stage-mode="view">Move View</button>
+          <button class="pill" data-stage-mode="dragBg">Drag BG</button>
+          <button class="pill" data-stage-mode="dragStars">Drag Stars</button>
+        </div>
+
+        <div class="section-title">Custom Background Image</div>
+        <div id="bgDropzone">
+          <div id="bgFileLabel">Drop Transparent BG Image Here</div>
+          <small>Click to browse · PNG / WebP / AVIF / SVG / JPG</small>
+        </div>
+        <input id="bgFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/svg+xml,.svg" hidden />
+
+        <div class="action-row action-row--mb">
+          <button class="btn primary" id="btnBgLoad">Upload BG</button>
+          <button class="btn" id="btnBgClear">Clear BG</button>
+        </div>
+
+        <div class="check-row">
+          <label for="chkBgEnabled">Show Custom BG Layer</label>
+          <input id="chkBgEnabled" type="checkbox" checked />
+        </div>
+        <div class="check-row">
+          <label for="chkSubjectCutout">Cutout Opaque Portrait BG</label>
+          <input id="chkSubjectCutout" type="checkbox" />
+        </div>
+
+        <div class="pill-row pill-row--my">
+          <button class="pill active" data-bg-fit="cover">Cover</button>
+          <button class="pill" data-bg-fit="portrait">Portrait</button>
+          <button class="pill" data-bg-fit="contain">Contain</button>
+        </div>
+        <div class="pill-row pill-row--mb">
+          <button class="pill active" data-bg-blend="source-over">Normal</button>
+          <button class="pill" data-bg-blend="screen">Screen</button>
+          <button class="pill" data-bg-blend="lighten">Lighten</button>
+          <button class="pill" data-bg-blend="soft-light">Soft</button>
+        </div>
+
+        <div class="row"><label>BG Opacity <span class="val" id="v_bg_opacity"></span></label><input data-bg-layer="opacity" type="range" min="0" max="1" step="0.01" /></div>
+        <div class="row"><label>BG Scale <span class="val" id="v_bg_scale"></span></label><input data-bg-layer="scale" type="range" min="0.2" max="4" step="0.02" /></div>
+        <div class="row"><label>BG Offset X <span class="val" id="v_bg_offsetX"></span></label><input data-bg-layer="offsetX" type="range" min="-1" max="1" step="0.005" /></div>
+        <div class="row"><label>BG Offset Y <span class="val" id="v_bg_offsetY"></span></label><input data-bg-layer="offsetY" type="range" min="-1" max="1" step="0.005" /></div>
+        <div class="row"><label>BG Rotation (°) <span class="val" id="v_bg_rotation"></span></label><input data-bg-layer="rotation" type="range" min="-180" max="180" step="0.5" /></div>
+        <div class="row"><label>BG Parallax <span class="val" id="v_bg_parallax"></span></label><input data-bg-layer="parallax" type="range" min="0" max="1" step="0.02" /></div>
+        <div class="row"><label>BG Blur <span class="val" id="v_bg_blur"></span></label><input data-bg-layer="blur" type="range" min="0" max="24" step="0.5" /></div>
+        <div class="action-row">
+          <button class="btn" id="btnResetBgLayer">Reset BG Transform</button>
+        </div>
+
+        <div class="section-title">Universe &amp; Movable Stars</div>
+        <div class="row"><label>Milky Way Glow <span class="val" id="v_uni_milkyWay"></span></label><input data-universe="milkyWay" type="range" min="0" max="2" step="0.05" /></div>
+        <div class="row"><label>Galactic Angle (°) <span class="val" id="v_uni_angle"></span></label><input data-universe="angle" type="range" min="-180" max="180" step="1" /></div>
+        <div class="row"><label>Star Density <span class="val" id="v_uni_density"></span></label><input data-universe="density" type="range" min="0.2" max="2" step="0.05" /></div>
+        <div class="row"><label>Star Twinkle <span class="val" id="v_uni_twinkle"></span></label><input data-universe="twinkle" type="range" min="0" max="2" step="0.05" /></div>
+        <div class="row"><label>Cosmic Drift Speed <span class="val" id="v_uni_drift"></span></label><input data-universe="drift" type="range" min="0" max="2.5" step="0.05" /></div>
+        <div class="row"><label>Depth Parallax <span class="val" id="v_uni_parallax"></span></label><input data-universe="parallax" type="range" min="0" max="1.5" step="0.05" /></div>
+        <div class="row"><label>Cursor Star Wake <span class="val" id="v_uni_cursorWake"></span></label><input data-universe="cursorWake" type="range" min="0" max="1.5" step="0.05" /></div>
+        <div class="action-row">
+          <button class="btn" id="btnResetUniverse">Center Stars &amp; Defaults</button>
         </div>
       </div>
     </div>
