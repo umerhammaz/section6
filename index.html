@@ -28,6 +28,7 @@
     <button id="btnZoomReset" title="Reset View [0]">100%</button>
     <button id="btnZoomIn" title="Zoom In [+]">+</button>
     <button id="btnBackdrop">Stage: Black</button>
+    <button id="btnLayers" title="Resize Layers &amp; Universe">Layers</button>
     <button id="btnLoad">Change Image</button>
     <span id="statusBadge">Ready</span>
   </div>
@@ -194,16 +195,28 @@
 
       <div id="stageBgControls" class="tab-pane">
         <div class="tip">
-          Layer stack: <b>Universe</b> behind, your <b>transparent BG image</b> in the middle, and the <b>portrait subject</b> untouched on top.
+          Pick <b>Move L1</b> or <b>Move L2</b> to drag &amp; scroll-wheel resize either image independently. <b>Universe</b> stays behind both.
         </div>
 
         <div class="pill-row pill-row--mb">
-          <button class="pill active" data-stage-mode="view">Move View</button>
-          <button class="pill" data-stage-mode="dragBg">Drag BG</button>
-          <button class="pill" data-stage-mode="dragStars">Drag Stars</button>
+          <button class="pill active" data-stage-mode="view">View</button>
+          <button class="pill" data-stage-mode="dragL1">Move L1</button>
+          <button class="pill" data-stage-mode="dragBg">Move L2</button>
+          <button class="pill" data-stage-mode="dragStars">Stars</button>
         </div>
 
-        <div class="section-title">Custom Background Image</div>
+        <div class="section-title">Quick Layer Resize</div>
+        <div class="row"><label>L1 Portrait Size <span class="val" id="v_l1_scale"></span></label><input data-portrait-layer="scale" type="range" min="0.2" max="3" step="0.01" /></div>
+        <div class="row"><label>L1 Offset X <span class="val" id="v_l1_offsetX"></span></label><input data-portrait-layer="offsetX" type="range" min="-1" max="1" step="0.005" /></div>
+        <div class="row"><label>L1 Offset Y <span class="val" id="v_l1_offsetY"></span></label><input data-portrait-layer="offsetY" type="range" min="-1" max="1" step="0.005" /></div>
+        <div class="row"><label>L2 BG Size <span class="val" id="v_bg_scale"></span></label><input data-bg-layer="scale" type="range" min="0.2" max="4" step="0.02" /></div>
+        <div class="row"><label>L2 BG Opacity <span class="val" id="v_bg_opacity"></span></label><input data-bg-layer="opacity" type="range" min="0" max="1" step="0.01" /></div>
+        <div class="action-row action-row--mb">
+          <button class="btn" id="btnResetPortraitLayer">Reset L1 Size</button>
+          <button class="btn" id="btnResetBgLayer">Reset L2 BG</button>
+        </div>
+
+        <div class="section-title">Custom Background Image (Layer 2)</div>
         <div id="bgDropzone">
           <div id="bgFileLabel">Drop Transparent BG Image Here</div>
           <small>Click to browse · PNG / WebP / AVIF / SVG / JPG</small>
@@ -236,16 +249,11 @@
           <button class="pill" data-bg-blend="soft-light">Soft</button>
         </div>
 
-        <div class="row"><label>BG Opacity <span class="val" id="v_bg_opacity"></span></label><input data-bg-layer="opacity" type="range" min="0" max="1" step="0.01" /></div>
-        <div class="row"><label>BG Scale <span class="val" id="v_bg_scale"></span></label><input data-bg-layer="scale" type="range" min="0.2" max="4" step="0.02" /></div>
         <div class="row"><label>BG Offset X <span class="val" id="v_bg_offsetX"></span></label><input data-bg-layer="offsetX" type="range" min="-1" max="1" step="0.005" /></div>
         <div class="row"><label>BG Offset Y <span class="val" id="v_bg_offsetY"></span></label><input data-bg-layer="offsetY" type="range" min="-1" max="1" step="0.005" /></div>
         <div class="row"><label>BG Rotation (°) <span class="val" id="v_bg_rotation"></span></label><input data-bg-layer="rotation" type="range" min="-180" max="180" step="0.5" /></div>
         <div class="row"><label>BG Parallax <span class="val" id="v_bg_parallax"></span></label><input data-bg-layer="parallax" type="range" min="0" max="1" step="0.02" /></div>
         <div class="row"><label>BG Blur <span class="val" id="v_bg_blur"></span></label><input data-bg-layer="blur" type="range" min="0" max="24" step="0.5" /></div>
-        <div class="action-row">
-          <button class="btn" id="btnResetBgLayer">Reset BG Transform</button>
-        </div>
 
         <div class="section-title">Universe &amp; Movable Stars</div>
         <div class="row"><label>Milky Way Glow <span class="val" id="v_uni_milkyWay"></span></label><input data-universe="milkyWay" type="range" min="0" max="2" step="0.05" /></div>

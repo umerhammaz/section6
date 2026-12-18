@@ -10,7 +10,7 @@ export const HIGH_RES_WORK_DIM = 4096;
 export const MAX_SVG_BYTES = 8 * 1024 * 1024;
 export const MAX_SVG_NODES = 25000;
 export const MAX_BG_WORK_DIM = 2560;
-export const UNIVERSE_MAX_TEX_DIM = 1920;
+export const UNIVERSE_MAX_TEX_DIM = 2560;
 export const MAX_JSON_BYTES = 32768;
 export const MASK_SIZE = 256;
 export const MIN_ZOOM = 0.25;
@@ -75,6 +75,11 @@ export const BG_LAYER_SCHEMA = {
   rotation: [-180, 180], parallax: [0, 1.0],
   blur: [0, 24], subjectCutout: 'bool'
 };
+export const PORTRAIT_LAYER_SCHEMA = {
+  scale: [0.2, 3.0],
+  offsetX: [-1.0, 1.0],
+  offsetY: [-1.0, 1.0]
+};
 
 export function createDefaultConfig() {
   return {
@@ -129,13 +134,18 @@ export function createDefaultConfig() {
       idleSaccades: true
     },
     universe: {
-      milkyWay: 1.15,
-      angle: -28,
-      density: 1.0,
-      twinkle: REDUCED_MOTION ? 0.15 : 0.9,
-      drift: REDUCED_MOTION ? 0.08 : 0.65,
+      milkyWay: 1.25,
+      angle: -30,
+      density: 1.25,
+      twinkle: REDUCED_MOTION ? 0.15 : 1.0,
+      drift: REDUCED_MOTION ? 0.08 : 0.72,
       parallax: 0.25,
       cursorWake: REDUCED_MOTION ? 0.05 : 0.55,
+      offsetX: 0,
+      offsetY: 0
+    },
+    portraitLayer: {
+      scale: 1.0,
       offsetX: 0,
       offsetY: 0
     },
@@ -188,6 +198,7 @@ export function sanitizeConfig(raw) {
   applySchemaObject(clean.hair, raw.hair, HAIR_SCHEMA);
   applySchemaObject(clean.global, raw.global, GLOBAL_SCHEMA);
   applySchemaObject(clean.universe, raw.universe, UNIVERSE_SCHEMA);
+  applySchemaObject(clean.portraitLayer, raw.portraitLayer, PORTRAIT_LAYER_SCHEMA);
   applySchemaObject(clean.bgLayer, raw.bgLayer, BG_LAYER_SCHEMA);
 
   // Backward compatibility with legacy v3 single-earring JSON

@@ -1,11 +1,11 @@
 import {
   EYE_SCHEMA, ACC_SCHEMA, WIND_SCHEMA, HAIR_SCHEMA, GLOBAL_SCHEMA,
-  UNIVERSE_SCHEMA, BG_LAYER_SCHEMA, VALID_BG_FITS, VALID_BG_BLENDS,
+  UNIVERSE_SCHEMA, BG_LAYER_SCHEMA, PORTRAIT_LAYER_SCHEMA, VALID_BG_FITS, VALID_BG_BLENDS,
   BG_LABELS, BG_ORDER, VALID_BACKDROPS, MIN_ZOOM, MAX_ZOOM, ZOOM_STEP, MAX_JSON_BYTES,
   clamp, createDefaultConfig, sanitizeConfig, saveConfig
 } from './config.js';
 import { canvas, state, assets, cam, glState, hooks } from './state.js';
-import { resizeViewport, zoomAtPoint, resetView, focusPreset } from './geometry.js';
+import { resizeViewport, computeDrawRect, zoomAtPoint, resetView, focusPreset } from './geometry.js';
 import { triggerBlink, triggerWindGust } from './physics.js';
 import {
   handleFile, handleBgFile, clearBgImage, reloadCurrentImage, buildHairMask128, commitMaskCanvas,
@@ -127,6 +127,11 @@ const RANGE_GROUPS = [
   {
     root: stageBgControlsEl, attr: 'universe', prefix: 'v_uni_', schema: UNIVERSE_SCHEMA,
     target: () => state.config.universe
+  },
+  {
+    root: stageBgControlsEl, attr: 'portraitLayer', selectorAttr: 'data-portrait-layer', prefix: 'v_l1_', schema: PORTRAIT_LAYER_SCHEMA,
+    target: () => state.config.portraitLayer,
+    onChange: () => computeDrawRect()
   },
   {
     root: stageBgControlsEl, attr: 'bgLayer', selectorAttr: 'data-bg-layer', prefix: 'v_bg_', schema: BG_LAYER_SCHEMA,
@@ -319,6 +324,16 @@ export function initUI() {
     bgDropzone.classList.remove('dragover');
     handleBgFile(e.dataTransfer.files[0]);
   });
+  $('btnLayers').addEventListener('click', () => {
+    toggleCalibrate(true);
+    selectTab('stageBg');
+  });
+  $('btnResetPortraitLayer').addEventListener('click', () => {
+    state.config.portraitLayer = createDefaultConfig().portraitLayer;
+    computeDrawRect();
+    saveConfig(state.config);
+    syncPanelUI();
+  });
   $('btnResetBgLayer').addEventListener('click', () => {
     const keepCutout = state.config.bgLayer.subjectCutout;
     const keepEnabled = state.config.bgLayer.enabled;
@@ -401,6 +416,7 @@ export function initUI() {
       resizeViewport();
       await reloadCurrentImage();
     } else {
+      computeDrawRect();
       rebuildAllAssets(true);
     }
     syncPanelUI();
@@ -428,6 +444,7 @@ export function initUI() {
         resizeViewport();
         await reloadCurrentImage();
       } else {
+        computeDrawRect();
         rebuildAllAssets(false);
       }
       syncPanelUI();

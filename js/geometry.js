@@ -27,10 +27,15 @@ export function ellipseDist(nx, ny, oval) {
 
 export function computeDrawRect() {
   if (!state.hasImage || state.vw < 2 || state.vh < 2 || assets.workW < 2 || assets.workH < 2) return;
-  const scale = Math.min(state.vw / assets.workW, state.vh / assets.workH);
+  const pl = state.config.portraitLayer;
+  const scale = Math.min(state.vw / assets.workW, state.vh / assets.workH) * pl.scale;
   const w = assets.workW * scale;
   const h = assets.workH * scale;
-  state.drawRect = { x: (state.vw - w) * 0.5, y: (state.vh - h) * 0.5, w, h };
+  state.drawRect = {
+    x: (state.vw - w) * 0.5 + pl.offsetX * state.vw,
+    y: (state.vh - h) * 0.5 + pl.offsetY * state.vh,
+    w, h
+  };
 }
 
 export function uvToBasePos(nx, ny) {
