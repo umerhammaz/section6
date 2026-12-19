@@ -53,7 +53,6 @@
         <button class="pill" data-bg="studio">Studio</button>
         <button class="pill" data-bg="light">Light</button>
         <button class="pill" data-bg="universe" title="Vast Milky Way &amp; movable stars">Universe</button>
-        <button class="pill" data-bg="whitehole" title="Pitch-black relativistic White Hole">White Hole</button>
       </div>
       <div class="row row--tight">
         <label>Canvas Zoom <span class="val" id="v_zoom">100%</span></label>
@@ -262,33 +261,10 @@
         <div class="row"><label>Star Density <span class="val" id="v_uni_density"></span></label><input data-universe="density" type="range" min="0.2" max="2" step="0.05" /></div>
         <div class="row"><label>Star Twinkle <span class="val" id="v_uni_twinkle"></span></label><input data-universe="twinkle" type="range" min="0" max="2" step="0.05" /></div>
         <div class="row"><label>Cosmic Drift Speed <span class="val" id="v_uni_drift"></span></label><input data-universe="drift" type="range" min="0" max="2.5" step="0.05" /></div>
-        <div class="row"><label>Speed Multiplier <span class="val" id="v_uni_speedMult"></span></label><input data-universe="speedMult" type="range" min="1" max="10" step="0.1" /></div>
-        <div class="pill-row pill-row--mb">
-          <button class="pill active" data-speed-mult="1">1×</button>
-          <button class="pill" data-speed-mult="3">3×</button>
-          <button class="pill" data-speed-mult="5">5×</button>
-          <button class="pill" data-speed-mult="10">10×</button>
-        </div>
         <div class="row"><label>Depth Parallax <span class="val" id="v_uni_parallax"></span></label><input data-universe="parallax" type="range" min="0" max="1.5" step="0.05" /></div>
         <div class="row"><label>Cursor Star Wake <span class="val" id="v_uni_cursorWake"></span></label><input data-universe="cursorWake" type="range" min="0" max="1.5" step="0.05" /></div>
         <div class="action-row">
           <button class="btn" id="btnResetUniverse">Center Stars &amp; Defaults</button>
-        </div>
-
-        <div id="whiteHoleSection" class="is-hidden">
-          <div class="section-title">White Hole Optics</div>
-          <div class="check-row">
-            <label for="chkWhJets">Subtle Polar Jets</label>
-            <input id="chkWhJets" type="checkbox" />
-          </div>
-          <div class="row"><label>Horizon Size <span class="val" id="v_wh_size"></span></label><input data-white-hole="size" type="range" min="0.08" max="0.42" step="0.005" /></div>
-          <div class="row"><label>Disk Tilt (°) <span class="val" id="v_wh_tilt"></span></label><input data-white-hole="tilt" type="range" min="10" max="80" step="0.5" /></div>
-          <div class="row"><label>Outflow Glow <span class="val" id="v_wh_intensity"></span></label><input data-white-hole="intensity" type="range" min="0" max="2" step="0.05" /></div>
-          <div class="row"><label>Position X <span class="val" id="v_wh_offsetX"></span></label><input data-white-hole="offsetX" type="range" min="-1" max="1" step="0.01" /></div>
-          <div class="row"><label>Position Y <span class="val" id="v_wh_offsetY"></span></label><input data-white-hole="offsetY" type="range" min="-1" max="1" step="0.01" /></div>
-          <div class="action-row">
-            <button class="btn" id="btnResetWhiteHole">Reset White Hole</button>
-          </div>
         </div>
       </div>
     </div>

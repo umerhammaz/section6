@@ -203,10 +203,7 @@ canvas#stage {
   color: #fca5a5;
 }
 
-#bgPills { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
-#bgPills .pill { padding: 5px 3px; font-size: 10px; }
-#bgPills .pill[data-bg="whitehole"] { grid-column: span 2; }
-.is-hidden { display: none; }
+#bgPills .pill { padding: 5px 2px; font-size: 9.8px; }
 
 .tabs {
   display: grid;

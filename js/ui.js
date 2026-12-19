@@ -1,6 +1,6 @@
 import {
   EYE_SCHEMA, ACC_SCHEMA, WIND_SCHEMA, HAIR_SCHEMA, GLOBAL_SCHEMA,
-  UNIVERSE_SCHEMA, WHITE_HOLE_SCHEMA, BG_LAYER_SCHEMA, PORTRAIT_LAYER_SCHEMA, VALID_BG_FITS, VALID_BG_BLENDS,
+  UNIVERSE_SCHEMA, BG_LAYER_SCHEMA, PORTRAIT_LAYER_SCHEMA, VALID_BG_FITS, VALID_BG_BLENDS,
   BG_LABELS, BG_ORDER, VALID_BACKDROPS, MIN_ZOOM, MAX_ZOOM, ZOOM_STEP, MAX_JSON_BYTES,
   clamp, createDefaultConfig, sanitizeConfig, saveConfig
 } from './config.js';
@@ -23,7 +23,6 @@ const eyeControlsEl = $('eyeControls');
 const hairEarControlsEl = $('hairEarringControls');
 const globalControlsEl = $('globalControls');
 const stageBgControlsEl = $('stageBgControls');
-const whiteHoleSectionEl = $('whiteHoleSection');
 const bgDropzone = $('bgDropzone');
 const bgFileInput = $('bgFileInput');
 const bgFileLabel = $('bgFileLabel');
@@ -62,7 +61,6 @@ export function setBackdrop(mode) {
   document.querySelectorAll('#bgPills .pill').forEach((p) => {
     p.classList.toggle('active', p.dataset.bg === mode);
   });
-  whiteHoleSectionEl.classList.toggle('is-hidden', mode !== 'whitehole');
   saveConfig(state.config);
 }
 
@@ -96,8 +94,7 @@ function fmtVal(prop, val) {
   const n = Number(val);
   if (PREC_4_KEYS.has(prop)) return n.toFixed(4);
   if (PREC_3_KEYS.has(prop)) return n.toFixed(3);
-  if (prop === 'angle' || prop === 'headPitchDeg' || prop === 'rotation' || prop === 'tilt') return n.toFixed(1) + '°';
-  if (prop === 'speedMult') return n.toFixed(1) + '×';
+  if (prop === 'angle' || prop === 'headPitchDeg' || prop === 'rotation') return n.toFixed(1) + '°';
   if (prop === 'blur') return n.toFixed(1) + 'px';
   if (prop === 'opacity') return Math.round(n * 100) + '%';
   return n.toFixed(2);
@@ -130,10 +127,6 @@ const RANGE_GROUPS = [
   {
     root: stageBgControlsEl, attr: 'universe', prefix: 'v_uni_', schema: UNIVERSE_SCHEMA,
     target: () => state.config.universe
-  },
-  {
-    root: whiteHoleSectionEl, attr: 'whiteHole', selectorAttr: 'data-white-hole', prefix: 'v_wh_', schema: WHITE_HOLE_SCHEMA,
-    target: () => state.config.whiteHole
   },
   {
     root: stageBgControlsEl, attr: 'portraitLayer', selectorAttr: 'data-portrait-layer', prefix: 'v_l1_', schema: PORTRAIT_LAYER_SCHEMA,
@@ -171,11 +164,6 @@ export function syncPanelUI() {
   $('chkDebugMasks').checked = state.showDebugMasks;
   $('chkBgEnabled').checked = state.config.bgLayer.enabled;
   $('chkSubjectCutout').checked = state.config.bgLayer.subjectCutout;
-  $('chkWhJets').checked = state.config.whiteHole.jets;
-  whiteHoleSectionEl.classList.toggle('is-hidden', state.config.backdrop !== 'whitehole');
-  document.querySelectorAll('[data-speed-mult]').forEach((b) => {
-    b.classList.toggle('active', Math.abs(state.config.universe.speedMult - parseFloat(b.dataset.speedMult)) < 0.05);
-  });
   bgFileLabel.textContent = assets.bgLayer.hasImage
     ? `${assets.bgLayer.hasAlpha ? 'Transparent' : 'Opaque'} BG (${assets.bgLayer.workW}×${assets.bgLayer.workH})`
     : 'Drop Transparent BG Image Here';
@@ -350,22 +338,6 @@ export function initUI() {
     const keepCutout = state.config.bgLayer.subjectCutout;
     const keepEnabled = state.config.bgLayer.enabled;
     state.config.bgLayer = { ...createDefaultConfig().bgLayer, enabled: keepEnabled, subjectCutout: keepCutout };
-    saveConfig(state.config);
-    syncPanelUI();
-  });
-  $('chkWhJets').addEventListener('change', (e) => {
-    state.config.whiteHole.jets = e.target.checked;
-    saveConfig(state.config);
-  });
-  document.querySelectorAll('[data-speed-mult]').forEach((b) => {
-    b.addEventListener('click', () => {
-      state.config.universe.speedMult = clamp(parseFloat(b.dataset.speedMult) || 1, 1, 10);
-      saveConfig(state.config);
-      syncPanelUI();
-    });
-  });
-  $('btnResetWhiteHole').addEventListener('click', () => {
-    state.config.whiteHole = createDefaultConfig().whiteHole;
     saveConfig(state.config);
     syncPanelUI();
   });
