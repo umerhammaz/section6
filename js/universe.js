@@ -1,18 +1,9 @@
 import { UNIVERSE_MAX_TEX_DIM, REDUCED_MOTION, clamp } from './config.js';
 import { ctx, state, pool, cam, pointer, universeState } from './state.js';
 
-const HERO_STAR_COUNT = 260;
-const FALLBACK_STAR_COUNT = 340;
+const HERO_STAR_COUNT = 280;
+const FALLBACK_STAR_COUNT = 360;
 const FALLBACK_MAX_DIM = 1440;
-const SPECTRAL_PALETTE = [
-  [158, 192, 255], // O/B blue-white
-  [214, 228, 255], // B/A ice-white
-  [255, 255, 255], // A crisp white
-  [255, 244, 220], // F/G warm white
-  [255, 214, 166], // K golden-amber
-  [255, 178, 128]  // M soft orange
-];
-const SPECTRAL_CDF = [0.10, 0.24, 0.50, 0.72, 0.88, 1.0];
 
 const VS_SRC = `#version 300 es
   out vec2 vUv;
@@ -86,19 +77,12 @@ const FS_SRC = `#version 300 es
     return v;
   }
 
-  vec3 spectralColor(float t) {
-    if (t < 0.18) return mix(vec3(0.62, 0.76, 1.00), vec3(0.86, 0.91, 1.00), t / 0.18);
-    if (t < 0.50) return mix(vec3(0.86, 0.91, 1.00), vec3(1.00, 1.00, 1.00), (t - 0.18) / 0.32);
-    if (t < 0.78) return mix(vec3(1.00, 0.98, 0.90), vec3(1.00, 0.84, 0.64), (t - 0.50) / 0.28);
-    return mix(vec3(1.00, 0.84, 0.64), vec3(1.00, 0.68, 0.46), (t - 0.78) / 0.22);
-  }
-
-  // Logarithmic 2-arm spiral galaxies kept well inside cell bounds to prevent tiling seams
-  vec3 galaxyLayer(vec2 p) {
+  // Crisp monochrome 2-arm logarithmic spiral galaxies contained safely inside each cell
+  float galaxyLayer(vec2 p) {
     vec2 sp = p * 0.78;
     vec2 id = floor(sp);
     vec2 f = fract(sp);
-    if (hash21(id + 83.3) < 0.82) return vec3(0.0);
+    if (hash21(id + 83.3) < 0.80) return 0.0;
     vec2 h = hash22(id + 41.7);
     vec2 c = 0.32 + 0.36 * h;
     float ang = hash21(id + 12.4) * 6.28318;
@@ -106,20 +90,19 @@ const FS_SRC = `#version 300 es
     float sa = sin(ang);
     vec2 d = f - c;
     vec2 rd = vec2(ca * d.x - sa * d.y, sa * d.x + ca * d.y);
-    float tilt = 0.28 + 0.40 * hash21(id + 55.1);
+    float tilt = 0.26 + 0.40 * hash21(id + 55.1);
     vec2 gd = vec2(rd.x, rd.y / tilt);
     float r = max(length(gd), 0.0005);
     float safeX = abs(gd.x) < 0.0001 ? 0.0001 : gd.x;
     float spiral = 0.5 + 0.5 * sin(2.0 * atan(gd.y, safeX) + 5.8 * log(r + 0.03) + h.x * 6.28318);
-    float arm = smoothstep(0.015, 0.075, r) * exp(-r * 16.5) * pow(spiral, 1.8);
-    float disk = exp(-r * 22.0);
-    float nuc = exp(-r * 52.0);
-    vec3 armCol = mix(vec3(0.45, 0.64, 1.00), vec3(0.82, 0.68, 1.00), hash21(id + 9.2));
-    return armCol * (arm * 0.32 + disk * 0.14) + vec3(1.00, 0.91, 0.76) * nuc * 0.42;
+    float arm = smoothstep(0.015, 0.075, r) * exp(-r * 16.5) * pow(max(spiral, 0.0), 2.0);
+    float disk = exp(-r * 23.0);
+    float nuc = exp(-r * 56.0);
+    return arm * 0.36 + disk * 0.09 + nuc * 0.62;
   }
 
-  // Pixel-size-locked star layer for crisp 1px pinpoints at any viewport resolution or zoom
-  vec3 starLayer(vec2 p, float scale, float thresh, float bandBoost, float twGain, float haloGain, float spikeGain, float sizeBias) {
+  // Pixel-size-locked pure white star layer with dual-wave scintillation and optical flares
+  float starLayer(vec2 p, float scale, float thresh, float bandBoost, float twGain, float haloGain, float spikeGain, float sizeBias) {
     vec2 sp = p * scale;
     vec2 id = floor(sp);
     vec2 f = fract(sp);
@@ -127,33 +110,34 @@ const FS_SRC = `#version 300 es
     vec2 center = 0.22 + 0.56 * h;
     float presence = hash21(id + 19.31);
     float effThresh = clamp(thresh - bandBoost, 0.04, 0.992);
-    if (presence < effThresh) return vec3(0.0);
+    if (presence < effThresh) return 0.0;
 
     vec2 dv = f - center;
     float d = length(dv);
-    float mag = (presence - effThresh) / max(1.0 - effThresh, 0.001);
-    float magPow = pow(mag, 1.65);
+    float mag = clamp((presence - effThresh) / max(1.0 - effThresh, 0.001), 0.0, 1.0);
+    float magPow = pow(max(mag, 0.0), 1.65);
 
     float cellPx = (uRes.y * max(uZoom, 0.5)) / scale;
     float onePx = 1.0 / max(cellPx, 1.0);
-    float coreR = onePx * (sizeBias + 0.95 * magPow);
+    float coreR = onePx * (sizeBias + 0.85 * magPow);
     float core = exp(-(d * d) / max(coreR * coreR, 0.00001));
-    float halo = haloGain > 0.0 ? exp(-d / max(onePx * (2.6 + 4.8 * magPow), 0.0001)) * haloGain * magPow : 0.0;
+    float halo = haloGain > 0.0 ? exp(-d / max(onePx * (2.6 + 5.6 * magPow), 0.0001)) * haloGain * magPow : 0.0;
 
     float spikes = 0.0;
-    if (spikeGain > 0.0 && mag > 0.58) {
-      float spLen = onePx * (6.0 + 13.0 * magPow);
-      float spW = onePx * 0.60;
+    if (spikeGain > 0.0 && mag > 0.54) {
+      float spLen = onePx * (6.5 + 15.0 * magPow);
+      float spW = onePx * 0.56;
       float spH = exp(-abs(dv.y) / max(spW, 0.0001)) * exp(-abs(dv.x) / max(spLen, 0.001));
       float spV = exp(-abs(dv.x) / max(spW, 0.0001)) * exp(-abs(dv.y) / max(spLen, 0.001));
-      spikes = (spH + spV) * spikeGain * (mag - 0.58) * 2.2;
+      spikes = (spH + spV) * spikeGain * (mag - 0.54) * 2.15;
     }
 
     float cellFade = 1.0 - smoothstep(0.16, 0.23, d);
-    float tw = 1.0 + twGain * 0.34 * sin(uTime * (1.2 + h.x * 4.2) + h.y * 6.28318);
-    vec3 spec = spectralColor(hash21(id + 73.17));
-    vec3 starCol = mix(spec, vec3(1.0), core * 0.62);
-    return starCol * (core * (0.48 + 1.25 * magPow) + halo + spikes) * cellFade * max(tw, 0.16);
+    float freq = 1.1 + h.x * 4.2;
+    float ph = h.y * 6.28318;
+    float twWave = 0.65 * sin(uTime * freq + ph) + 0.35 * sin(uTime * freq * 2.17 + ph * 1.7);
+    float tw = 1.0 + twGain * 0.42 * twWave;
+    return (core * (0.52 + 1.35 * magPow) + halo + spikes) * cellFade * max(tw, 0.14);
   }
 
   void main() {
@@ -165,60 +149,58 @@ const FS_SRC = `#version 300 es
     float sa = sin(uAngle);
     vec2 g = vec2(ca * sky.x - sa * sky.y, sa * sky.x + ca * sky.y);
 
-    // Pitch-black deep space void outside the galactic band
-    vec3 mw = vec3(0.0);
+    // Subtle high-contrast monochrome Milky Way carved by pitch-black dust rifts
+    float mwLuma = 0.0;
     float band = 0.0;
     float trans = 1.0;
     if (uMilkyWay > 0.005) {
       vec2 gSlow = g + uDrift * 0.07;
-      float latWarp = (fbm(gSlow * 1.15 + vec2(3.1, -1.7)) - 0.5) * 0.26;
+      float latWarp = (fbm(gSlow * 1.15 + vec2(3.1, -1.7)) - 0.5) * 0.24;
       float lat = gSlow.y + latWarp;
-      band = exp(-lat * lat * 15.0);
-      float wideBand = exp(-lat * lat * 4.4);
-      float coreWave = pow(max(0.5 + 0.5 * cos(gSlow.x * 1.02 + 0.4), 0.0), 2.4);
-      float coreBulge = exp(-lat * lat * 24.0) * (0.28 + 0.72 * coreWave);
+      band = exp(-lat * lat * 18.0);
+      float coreWave = pow(max(0.5 + 0.5 * cos(gSlow.x * 1.02 + 0.4), 0.0), 2.6);
+      float coreBulge = exp(-lat * lat * 30.0) * (0.24 + 0.76 * coreWave);
 
       float cloud = fbm(gSlow * vec2(2.8, 5.4) + vec2(7.3, 2.1));
-      float fine = ridgedFbm(gSlow * vec2(5.2, 9.6) - vec2(4.2, 8.7));
-      float dustRaw = ridgedFbm(gSlow * vec2(3.6, 8.8) + vec2(11.4, -5.2));
-      float dust = smoothstep(0.32, 0.74, dustRaw) * exp(-lat * lat * 32.0);
-      trans = exp(-dust * 2.65);
+      float fine = ridgedFbm(gSlow * vec2(5.6, 10.4) - vec2(4.2, 8.7));
+      float filaments = pow(clamp(fine, 0.0, 1.0), 1.85);
+      float dustRaw = ridgedFbm(gSlow * vec2(3.8, 9.2) + vec2(11.4, -5.2));
+      float dust = smoothstep(0.28, 0.68, dustRaw) * exp(-lat * lat * 26.0);
+      trans = exp(-dust * 3.4);
 
-      float dustSparkle = pow(hash21(floor(gSlow * 210.0) + 14.0), 10.0) * 1.35;
+      float dustSpark = pow(max(hash21(floor(gSlow * 240.0) + 14.0), 0.0), 12.0) * 1.65;
+      float mwHaze = band * smoothstep(0.32, 0.85, cloud) * 0.22;
+      float mwWisps = band * filaments * 0.42;
+      float mwCore = coreBulge * (0.22 + 0.78 * cloud) * 0.58;
+      float mwSpark = band * dustSpark * (0.35 + 0.65 * fine);
 
-      vec3 outerVeil = vec3(0.09, 0.16, 0.36) * wideBand * (0.30 + 0.70 * cloud);
-      vec3 blueArm = vec3(0.22, 0.44, 0.88) * band * smoothstep(0.36, 0.80, fine) * 0.62;
-      vec3 coreGold = vec3(1.00, 0.76, 0.46) * coreBulge * (0.32 + 0.82 * cloud) * 0.88;
-      vec3 h2Rose = vec3(0.78, 0.22, 0.44) * band * smoothstep(0.50, 0.86, cloud * fine * 1.85) * 0.72;
-      vec3 cyanPocket = vec3(0.18, 0.56, 0.78) * band * smoothstep(0.46, 0.84, (1.0 - cloud) * fine * 1.8) * 0.56;
-      vec3 starClouds = vec3(0.82, 0.88, 1.00) * band * (0.20 + 0.72 * fine + dustSparkle) * 0.42;
-
-      mw = (outerVeil + (coreGold + blueArm + h2Rose + cyanPocket + starClouds) * trans) * uMilkyWay;
+      mwLuma = max((mwHaze + mwWisps + mwCore + mwSpark) * trans * uMilkyWay - 0.012, 0.0);
     }
 
-    vec3 galaxies = galaxyLayer(sky + uDrift * 0.04);
-    vec3 mwOut = vec3(1.0) - exp(-(mw + galaxies) * 1.08);
+    float galLuma = max(galaxyLayer(sky + uDrift * 0.04) - 0.008, 0.0);
+    float mwOut = 1.0 - exp(-(mwLuma + galLuma) * 1.08);
 
     float dens = clamp(uDensity, 0.2, 2.0);
-    float bandBoost = band * trans * 0.34 * min(uMilkyWay, 1.4);
-    float tDust = clamp(0.86 - 0.18 * dens, 0.32, 0.94);
-    float tPin  = clamp(0.76 - 0.20 * dens, 0.25, 0.90);
-    float tSpec = clamp(0.84 - 0.14 * dens, 0.38, 0.93);
-    float tMid  = clamp(0.90 - 0.09 * dens, 0.52, 0.95);
-    float tFore = clamp(0.94 - 0.05 * dens, 0.68, 0.97);
-    float tHero = clamp(0.962 - 0.03 * dens, 0.78, 0.985);
+    float bandBoost = band * trans * 0.36 * min(uMilkyWay, 1.4);
+    float tDust = clamp(0.84 - 0.19 * dens, 0.30, 0.94);
+    float tPin  = clamp(0.75 - 0.20 * dens, 0.24, 0.90);
+    float tSpec = clamp(0.83 - 0.14 * dens, 0.36, 0.93);
+    float tMid  = clamp(0.89 - 0.09 * dens, 0.50, 0.95);
+    float tFore = clamp(0.935 - 0.05 * dens, 0.66, 0.97);
+    float tHero = clamp(0.958 - 0.03 * dens, 0.76, 0.985);
 
-    vec3 stars = vec3(0.0);
+    float stars = 0.0;
     if (band * trans > 0.01) {
-      stars += starLayer(sky + uDrift * 0.14, 108.0, tDust, bandBoost * 1.35, uTwinkle * 0.25, 0.0, 0.0, 0.65) * (band * trans * 1.05);
+      stars += starLayer(sky + uDrift * 0.14, 110.0, tDust, bandBoost * 1.35, uTwinkle * 0.30, 0.0, 0.0, 0.64) * (band * trans * 1.15);
     }
-    stars += starLayer(sky + uDrift * 0.20 + 2.3, 74.0, tPin, bandBoost * 0.95, uTwinkle * 0.30, 0.0, 0.0, 0.62) * 0.72;
-    stars += starLayer(sky + uDrift * 0.32 + 5.7, 46.0, tSpec, bandBoost * 0.75, uTwinkle * 0.55, 0.08, 0.0, 0.68) * 0.92;
-    stars += starLayer(sky * 1.08 + uDrift * 0.46 - 9.3, 28.0, tMid, bandBoost * 0.45, uTwinkle * 0.80, 0.18, 0.0, 0.76) * 1.08;
-    stars += starLayer(sky * 1.22 + uDrift * 0.66 + 13.1, 16.5, tFore, bandBoost * 0.20, uTwinkle * 1.00, 0.26, 0.0, 0.86) * 1.22;
-    stars += starLayer(sky * 1.38 + uDrift * 0.88 - 17.4, 9.5, tHero, 0.0, uTwinkle * 1.15, 0.36, 0.68, 0.95) * 1.35;
+    stars += starLayer(sky + uDrift * 0.20 + 2.3, 74.0, tPin, bandBoost * 0.95, uTwinkle * 0.35, 0.0, 0.0, 0.60) * 0.78;
+    stars += starLayer(sky + uDrift * 0.32 + 5.7, 46.0, tSpec, bandBoost * 0.75, uTwinkle * 0.62, 0.12, 0.0, 0.66) * 0.96;
+    stars += starLayer(sky * 1.08 + uDrift * 0.46 - 9.3, 28.0, tMid, bandBoost * 0.45, uTwinkle * 0.85, 0.24, 0.0, 0.74) * 1.12;
+    stars += starLayer(sky * 1.22 + uDrift * 0.66 + 13.1, 16.5, tFore, bandBoost * 0.20, uTwinkle * 1.05, 0.36, 0.0, 0.84) * 1.26;
+    stars += starLayer(sky * 1.38 + uDrift * 0.88 - 17.4, 9.5, tHero, 0.0, uTwinkle * 1.22, 0.48, 0.86, 0.92) * 1.42;
 
-    fragColor = vec4(clamp(mwOut + stars, 0.0, 1.0), 1.0);
+    float outL = clamp(mwOut + stars, 0.0, 1.0);
+    fragColor = vec4(outL, outL, outL, 1.0);
   }
 `;
 
@@ -230,7 +212,7 @@ let uniMaxTex = UNIVERSE_MAX_TEX_DIM;
 let fallbackCanvas = null;
 let fallbackKey = '';
 let meteor = null;
-let nextMeteorAt = performance.now() + 2200;
+let nextMeteorAt = performance.now() + 1800;
 
 const UNIFORM_NAMES = [
   'uRes', 'uTime', 'uDrift', 'uOffset',
@@ -248,28 +230,20 @@ function mulberry32(seed) {
   };
 }
 
-function pickSpectralRGB(r) {
-  for (let i = 0; i < SPECTRAL_CDF.length; i++) {
-    if (r <= SPECTRAL_CDF[i]) return SPECTRAL_PALETTE[i];
-  }
-  return SPECTRAL_PALETTE[2];
-}
-
 function buildStarList(count, seed) {
   const rand = mulberry32(seed);
   const list = [];
   for (let i = 0; i < count; i++) {
-    const depth = 0.25 + Math.pow(rand(), 1.3) * 0.75;
-    const isHero = i < 24;
+    const depth = 0.24 + Math.pow(rand(), 1.3) * 0.76;
+    const isHero = i < 28;
     list.push({
       x: rand(),
       y: rand(),
       depth,
-      size: isHero ? 1.2 + rand() * 0.95 : 0.45 + Math.pow(rand(), 2.4) * 1.1,
-      alpha: isHero ? 0.92 + rand() * 0.08 : 0.42 + rand() * 0.56,
+      size: isHero ? 1.15 + rand() * 0.95 : 0.42 + Math.pow(rand(), 2.35) * 1.08,
+      alpha: isHero ? 0.92 + rand() * 0.08 : 0.44 + rand() * 0.54,
       phase: rand() * Math.PI * 2,
-      freq: 1.0 + rand() * 3.4,
-      rgb: pickSpectralRGB(rand()),
+      freq: 1.0 + rand() * 3.6,
       spiked: isHero
     });
   }
@@ -374,17 +348,17 @@ export function stepUniverse(dt) {
     meteor.t += dt / meteor.dur;
     if (meteor.t >= 1) {
       meteor = null;
-      nextMeteorAt = now + 3500 + Math.random() * 4500;
+      nextMeteorAt = now + 3000 + Math.random() * 3500;
     }
   } else if (!REDUCED_MOTION && u.drift >= 0.10 && now >= nextMeteorAt) {
-    const leftToRight = Math.random() < 0.62;
+    const leftToRight = Math.random() < 0.6;
     meteor = {
       x: leftToRight ? 0.05 + Math.random() * 0.48 : 0.48 + Math.random() * 0.46,
       y: 0.05 + Math.random() * 0.36,
-      vx: (leftToRight ? 1 : -1) * (0.28 + Math.random() * 0.20),
+      vx: (leftToRight ? 1 : -1) * (0.30 + Math.random() * 0.20),
       vy: 0.10 + Math.random() * 0.14,
       t: 0,
-      dur: 0.55 + Math.random() * 0.40
+      dur: 0.50 + Math.random() * 0.38
     };
   }
 }
@@ -412,29 +386,29 @@ function ensureFallbackCanvas() {
     fc.translate(fw * 0.5, fh * 0.5);
     fc.rotate((u.angle * Math.PI) / 180);
     const span = Math.hypot(fw, fh) * 0.72;
-    const bandH = Math.max(fw, fh) * 0.24;
-    const m = Math.min(1, u.milkyWay * 0.8);
+    const bandH = Math.max(fw, fh) * 0.19;
+    const m = Math.min(1, u.milkyWay * 0.75);
 
     const bandGrad = fc.createLinearGradient(0, -bandH, 0, bandH);
     bandGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0)');
-    bandGrad.addColorStop(0.32, `rgba(38, 74, 165, ${0.28 * m})`);
-    bandGrad.addColorStop(0.50, `rgba(220, 172, 118, ${0.42 * m})`);
-    bandGrad.addColorStop(0.68, `rgba(42, 78, 168, ${0.26 * m})`);
+    bandGrad.addColorStop(0.32, `rgba(255, 255, 255, ${0.10 * m})`);
+    bandGrad.addColorStop(0.50, `rgba(255, 255, 255, ${0.28 * m})`);
+    bandGrad.addColorStop(0.68, `rgba(255, 255, 255, ${0.10 * m})`);
     bandGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
     fc.fillStyle = bandGrad;
     fc.fillRect(-span, -bandH, span * 2, bandH * 2);
 
     const core = fc.createRadialGradient(0, 0, 0, 0, 0, bandH * 1.15);
-    core.addColorStop(0, `rgba(255, 214, 152, ${0.56 * m})`);
-    core.addColorStop(0.45, `rgba(182, 78, 120, ${0.18 * m})`);
+    core.addColorStop(0, `rgba(255, 255, 255, ${0.42 * m})`);
+    core.addColorStop(0.5, `rgba(255, 255, 255, ${0.12 * m})`);
     core.addColorStop(1, 'rgba(0, 0, 0, 0)');
     fc.fillStyle = core;
     fc.fillRect(-span, -bandH * 1.2, span * 2, bandH * 2.4);
 
-    // Crisp dark dust rift along the galactic equator
+    // High-contrast pitch-black Great Rift dust lane
     const rift = fc.createLinearGradient(0, -bandH * 0.16, 0, bandH * 0.16);
     rift.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    rift.addColorStop(0.5, `rgba(0, 0, 0, ${0.68 * m})`);
+    rift.addColorStop(0.5, `rgba(0, 0, 0, ${0.86 * m})`);
     rift.addColorStop(1, 'rgba(0, 0, 0, 0)');
     fc.fillStyle = rift;
     fc.fillRect(-span, -bandH * 0.16, span * 2, bandH * 0.32);
@@ -443,8 +417,8 @@ function ensureFallbackCanvas() {
   return fallbackCanvas;
 }
 
-function drawFlareCross(sx, sy, ray, thick, color) {
-  ctx.fillStyle = color;
+function drawFlareCross(sx, sy, ray, thick, alpha) {
+  ctx.fillStyle = `rgba(255,255,255,${alpha})`;
   ctx.beginPath();
   ctx.moveTo(sx - ray, sy);
   ctx.quadraticCurveTo(sx, sy - thick, sx + ray, sy);
@@ -473,40 +447,52 @@ function drawStarGroup(stars, nowSec, vw, vh, u, countLimit) {
 
     let sx = nx * vw;
     let sy = ny * vh;
-    if (wakeOn && s.depth > 0.48) {
+    let glowBoost = 0;
+    if (wakeOn && s.depth > 0.42) {
       const dx = nx - ptrNx;
       const dy = ny - ptrNy;
       const d2 = dx * dx + dy * dy;
-      if (d2 > 0.00001 && d2 < 0.032) {
-        const push = (1 - d2 / 0.032) * 0.012 * u.cursorWake * s.depth;
+      if (d2 > 0.00001 && d2 < 0.036) {
+        const proximity = 1 - d2 / 0.036;
+        const push = proximity * 0.013 * u.cursorWake * s.depth;
         const d = Math.sqrt(d2);
         sx += (dx / d) * push * pxRatio;
         sy += (dy / d) * push * pxRatio;
+        glowBoost = proximity * 0.45 * u.cursorWake;
       }
     }
 
-    const tw = 1 + u.twinkle * 0.30 * Math.sin(nowSec * s.freq + s.phase);
-    const alpha = clamp(s.alpha * tw, 0.12, 1);
-    const [r, g, b] = s.rgb;
+    const tw = 1 + u.twinkle * 0.34 * Math.sin(nowSec * s.freq + s.phase);
+    const alpha = clamp(s.alpha * tw + glowBoost * 0.4, 0.14, 1);
 
     if (s.spiked) {
-      const haloR = s.size * 6.5;
+      const glint = u.twinkle > 0.05
+        ? Math.pow(Math.max(0, Math.sin(nowSec * s.freq * 0.72 + s.phase)), 10) * Math.min(1, u.twinkle)
+        : 0;
+      const haloR = s.size * (7.2 + glint * 3.8 + glowBoost * 3.0);
       const halo = ctx.createRadialGradient(sx, sy, 0, sx, sy, haloR);
-      halo.addColorStop(0, `rgba(${r},${g},${b},${alpha * 0.56})`);
-      halo.addColorStop(0.35, `rgba(${r},${g},${b},${alpha * 0.14})`);
+      halo.addColorStop(0, `rgba(255,255,255,${clamp(alpha * 0.68 + glint * 0.24, 0, 1)})`);
+      halo.addColorStop(0.28, `rgba(255,255,255,${clamp(alpha * 0.18 + glint * 0.10, 0, 1)})`);
       halo.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = halo;
       ctx.beginPath();
       ctx.arc(sx, sy, haloR, 0, Math.PI * 2);
       ctx.fill();
 
-      const ray = s.size * 9.5 * (0.76 + 0.24 * tw);
-      drawFlareCross(sx, sy, ray, Math.max(0.45, s.size * 0.42), `rgba(${r},${g},${b},${alpha * 0.58})`);
-      ctx.fillStyle = `rgba(255,255,255,${alpha})`;
-    } else {
-      ctx.fillStyle = `rgba(${r},${g},${b},${alpha})`;
+      const ray = s.size * (10.5 + glint * 8.0 + glowBoost * 4.5) * (0.78 + 0.22 * tw);
+      drawFlareCross(sx, sy, ray, Math.max(0.42, s.size * 0.36), clamp(alpha * 0.65 + glint * 0.3, 0, 1));
+    } else if (glowBoost > 0.06) {
+      const haloR = s.size * (4.2 + glowBoost * 2.5);
+      const halo = ctx.createRadialGradient(sx, sy, 0, sx, sy, haloR);
+      halo.addColorStop(0, `rgba(255,255,255,${clamp(glowBoost * 0.6, 0, 0.75)})`);
+      halo.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(sx, sy, haloR, 0, Math.PI * 2);
+      ctx.fill();
     }
 
+    ctx.fillStyle = `rgba(255,255,255,${alpha})`;
     ctx.beginPath();
     ctx.arc(sx, sy, s.size, 0, Math.PI * 2);
     ctx.fill();
@@ -519,24 +505,35 @@ function drawMeteor(vw, vh) {
   const fade = Math.sin(Math.min(1, p) * Math.PI);
   const hx = (meteor.x + meteor.vx * p) * vw;
   const hy = (meteor.y + meteor.vy * p) * vh;
-  const tx = hx - meteor.vx * 0.24 * vw;
-  const ty = hy - meteor.vy * 0.24 * vh;
+  const tx = hx - meteor.vx * 0.25 * vw;
+  const ty = hy - meteor.vy * 0.25 * vh;
+
   const grad = ctx.createLinearGradient(hx, hy, tx, ty);
-  grad.addColorStop(0, `rgba(255, 255, 255, ${fade * 0.96})`);
-  grad.addColorStop(0.28, `rgba(170, 218, 255, ${fade * 0.48})`);
-  grad.addColorStop(1, 'rgba(140, 196, 255, 0)');
+  grad.addColorStop(0, `rgba(255, 255, 255, ${fade})`);
+  grad.addColorStop(0.24, `rgba(255, 255, 255, ${fade * 0.52})`);
+  grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+
   ctx.save();
   ctx.strokeStyle = grad;
-  ctx.lineWidth = 1.65;
+  ctx.lineWidth = 1.6;
   ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.moveTo(tx, ty);
   ctx.lineTo(hx, hy);
   ctx.stroke();
 
+  const headGlow = ctx.createRadialGradient(hx, hy, 0, hx, hy, 8);
+  headGlow.addColorStop(0, `rgba(255, 255, 255, ${fade})`);
+  headGlow.addColorStop(0.35, `rgba(255, 255, 255, ${fade * 0.35})`);
+  headGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = headGlow;
+  ctx.beginPath();
+  ctx.arc(hx, hy, 8, 0, Math.PI * 2);
+  ctx.fill();
+
   ctx.fillStyle = `rgba(255, 255, 255, ${fade})`;
   ctx.beginPath();
-  ctx.arc(hx, hy, 1.8, 0, Math.PI * 2);
+  ctx.arc(hx, hy, 1.5, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -587,6 +584,6 @@ export function drawUniverse(now) {
     drawStarGroup(fallbackStars, nowSec, vw, vh, u, Math.round(fallbackStars.length * clamp(u.density * 0.85, 0.25, 1)));
   }
 
-  drawStarGroup(heroStars, nowSec, vw, vh, u, Math.round(heroStars.length * clamp(u.density * 0.82, 0.25, 1)));
+  drawStarGroup(heroStars, nowSec, vw, vh, u, Math.round(heroStars.length * clamp(u.density * 0.85, 0.25, 1)));
   drawMeteor(vw, vh);
 }
