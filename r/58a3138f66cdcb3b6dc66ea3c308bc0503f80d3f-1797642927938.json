@@ -1,0 +1,100 @@
+{
+  "v": 2,
+  "id": "zc_mxtq6og7_sugo",
+  "sid": "s_mxtml7fz_m1zw",
+  "repo": "umerhammaz/section6",
+  "ts": 1797642927938,
+  "sha": "58a3138f66cdcb3b6dc66ea3c308bc0503f80d3f",
+  "branch": "main",
+  "delivery": "restore",
+  "msgSubj": "Zerocommit.dev — Restore to 98e11ba",
+  "msgHash": "0f9c21fd60865edc",
+  "files": [
+    [
+      "index.html",
+      "m",
+      "man",
+      1,
+      0
+    ],
+    [
+      "js/config.js",
+      "m",
+      "man",
+      1,
+      0
+    ],
+    [
+      "js/input.js",
+      "m",
+      "man",
+      1,
+      0
+    ],
+    [
+      "js/main.js",
+      "m",
+      "man",
+      1,
+      0
+    ],
+    [
+      "js/renderer.js",
+      "m",
+      "man",
+      1,
+      0
+    ],
+    [
+      "js/ui.js",
+      "m",
+      "man",
+      1,
+      0
+    ],
+    [
+      "js/universe.js",
+      "m",
+      "man",
+      1,
+      0
+    ],
+    [
+      "styles.css",
+      "m",
+      "man",
+      1,
+      0
+    ]
+  ],
+  "sum": {
+    "files": 8,
+    "add": 0,
+    "mod": 8,
+    "del": 0,
+    "src": {
+      "man": 8
+    }
+  },
+  "warn": {
+    "quarantine": 0,
+    "halluc": 0,
+    "runtime": 0
+  },
+  "base": {
+    "gen": 0,
+    "anc": "T",
+    "race": 0
+  },
+  "verify": 1,
+  "ms": 6406,
+  "restore": {
+    "rid": "rst_mxtq6n6a_55sp",
+    "fromSha": "d964bbcd3e47ebe3dd96f4b7489dae1b49f6bc9b",
+    "toSha": "98e11ba0f7ceb28f2156e40f456f15024c7cec39",
+    "backup": "backup/main-20261219-011519-d964bbc",
+    "isUndo": false,
+    "undoesId": ""
+  },
+  "hash": "1ee91f71bfa09b97"
+}
