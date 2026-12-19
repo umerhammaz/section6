@@ -23,7 +23,7 @@ export function drawStageBackdrop(now = performance.now()) {
   const mode = state.config.backdrop;
   ctx.clearRect(0, 0, vw, vh);
   if (mode === 'transparent') return;
-  if (mode === 'universe') {
+  if (mode === 'universe' || mode === 'whitehole') {
     drawUniverse(now);
     return;
   }

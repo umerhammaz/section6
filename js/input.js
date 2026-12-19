@@ -106,7 +106,7 @@ export function initInput() {
         canvas.style.cursor = 'grabbing';
         return;
       }
-      if (state.stageMode === 'dragStars' && state.config.backdrop === 'universe') {
+      if (state.stageMode === 'dragStars' && (state.config.backdrop === 'universe' || state.config.backdrop === 'whitehole')) {
         universeState.velX = 0;
         universeState.velY = 0;
         state.drag = { kind: 'dragStars', lastX: e.clientX, lastY: e.clientY };

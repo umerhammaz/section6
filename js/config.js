@@ -17,8 +17,8 @@ export const MIN_ZOOM = 0.25;
 export const MAX_ZOOM = 8.0;
 export const ZOOM_STEP = 1.22;
 
-export const BG_LABELS = { transparent: 'Alpha', checker: 'Grid', black: 'Black', studio: 'Studio', light: 'Light', universe: 'Universe' };
-export const BG_ORDER = ['black', 'studio', 'checker', 'transparent', 'light', 'universe'];
+export const BG_LABELS = { transparent: 'Alpha', checker: 'Grid', black: 'Black', studio: 'Studio', light: 'Light', universe: 'Universe', whitehole: 'White Hole' };
+export const BG_ORDER = ['black', 'studio', 'checker', 'transparent', 'light', 'universe', 'whitehole'];
 export const VALID_BACKDROPS = new Set(BG_ORDER);
 export const VALID_BG_FITS = new Set(['cover', 'portrait', 'contain']);
 export const VALID_BG_BLENDS = new Set(['source-over', 'screen', 'lighten', 'soft-light']);
@@ -63,8 +63,13 @@ export const GLOBAL_SCHEMA = {
 };
 export const UNIVERSE_SCHEMA = {
   milkyWay: [0, 2.0], angle: [-180, 180], density: [0.2, 2.0],
-  twinkle: [0, 2.0], drift: [0, 2.5], parallax: [0, 1.5],
-  cursorWake: [0, 1.5], offsetX: [-4.0, 4.0], offsetY: [-4.0, 4.0]
+  twinkle: [0, 2.0], drift: [0, 2.5], speedMult: [1.0, 10.0],
+  parallax: [0, 1.5], cursorWake: [0, 1.5],
+  offsetX: [-4.0, 4.0], offsetY: [-4.0, 4.0]
+};
+export const WHITE_HOLE_SCHEMA = {
+  size: [0.08, 0.42], tilt: [10, 80], intensity: [0, 2.0],
+  offsetX: [-1.0, 1.0], offsetY: [-1.0, 1.0], jets: 'bool'
 };
 export const BG_LAYER_SCHEMA = {
   enabled: 'bool',
@@ -83,7 +88,7 @@ export const PORTRAIT_LAYER_SCHEMA = {
 
 export function createDefaultConfig() {
   return {
-    version: 6,
+    version: 7,
     backdrop: 'black',
     leftEye: {
       x: 0.4685, y: 0.4310, rx: 0.0425, ry: 0.0155, angle: -20.0,
@@ -139,10 +144,19 @@ export function createDefaultConfig() {
       density: 1.25,
       twinkle: REDUCED_MOTION ? 0.15 : 1.0,
       drift: REDUCED_MOTION ? 0.08 : 0.72,
+      speedMult: 1.0,
       parallax: 0.25,
       cursorWake: REDUCED_MOTION ? 0.05 : 0.55,
       offsetX: 0,
       offsetY: 0
+    },
+    whiteHole: {
+      size: 0.16,
+      tilt: 18,
+      intensity: 1.0,
+      offsetX: 0.0,
+      offsetY: -0.06,
+      jets: true
     },
     portraitLayer: {
       scale: 1.0,
@@ -198,6 +212,7 @@ export function sanitizeConfig(raw) {
   applySchemaObject(clean.hair, raw.hair, HAIR_SCHEMA);
   applySchemaObject(clean.global, raw.global, GLOBAL_SCHEMA);
   applySchemaObject(clean.universe, raw.universe, UNIVERSE_SCHEMA);
+  applySchemaObject(clean.whiteHole, raw.whiteHole, WHITE_HOLE_SCHEMA);
   applySchemaObject(clean.portraitLayer, raw.portraitLayer, PORTRAIT_LAYER_SCHEMA);
   applySchemaObject(clean.bgLayer, raw.bgLayer, BG_LAYER_SCHEMA);
 
