@@ -156,7 +156,7 @@ export function createDefaultConfig() {
       intensity: 1.0,
       offsetX: 0.0,
       offsetY: -0.06,
-      jets: true
+      jets: false
     },
     portraitLayer: {
       scale: 1.0,
