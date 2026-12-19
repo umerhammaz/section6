@@ -203,8 +203,16 @@ canvas#stage {
   color: #fca5a5;
 }
 
+#flareShapePills {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
 #bgPills .pill,
-#stageModePills .pill { padding: 5px 2px; font-size: 9.8px; }
+#stageModePills .pill,
+#flareShapePills .pill { padding: 5px 2px; font-size: 9.8px; }
 
 .tabs {
   display: grid;

@@ -1,6 +1,7 @@
 import {
   EYE_SCHEMA, ACC_SCHEMA, WIND_SCHEMA, HAIR_SCHEMA, GLOBAL_SCHEMA,
-  UNIVERSE_SCHEMA, BG_LAYER_SCHEMA, PORTRAIT_LAYER_SCHEMA, VALID_BG_FITS, VALID_BG_BLENDS,
+  UNIVERSE_SCHEMA, BG_LAYER_SCHEMA, PORTRAIT_LAYER_SCHEMA,
+  VALID_BG_FITS, VALID_BG_BLENDS, VALID_FLARE_SHAPES,
   BG_LABELS, BG_ORDER, VALID_BACKDROPS, MIN_ZOOM, MAX_ZOOM, ZOOM_STEP, MAX_JSON_BYTES,
   clamp, createDefaultConfig, sanitizeConfig, saveConfig
 } from './config.js';
@@ -95,7 +96,8 @@ function fmtVal(prop, val) {
   const n = Number(val);
   if (PREC_4_KEYS.has(prop)) return n.toFixed(4);
   if (PREC_3_KEYS.has(prop)) return n.toFixed(3);
-  if (prop === 'angle' || prop === 'headPitchDeg' || prop === 'rotation') return n.toFixed(1) + '°';
+  if (prop === 'angle' || prop === 'headPitchDeg' || prop === 'rotation' || prop === 'flareAngle' || prop === 'streakAngle') return n.toFixed(1) + '°';
+  if (prop === 'flareRays') return String(Math.round(n));
   if (prop === 'blur') return n.toFixed(1) + 'px';
   if (prop === 'opacity') return Math.round(n * 100) + '%';
   if (prop === 'meteorSpeed') return n.toFixed(2) + '×';
@@ -177,6 +179,9 @@ export function syncPanelUI() {
   });
   document.querySelectorAll('[data-stage-mode]').forEach((b) => {
     b.classList.toggle('active', b.dataset.stageMode === state.stageMode);
+  });
+  document.querySelectorAll('[data-flare-shape]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.flareShape === state.config.universe.flareShape);
   });
   btnBackdrop.textContent = 'Stage: ' + BG_LABELS[state.config.backdrop];
   document.querySelectorAll('#bgPills .pill').forEach((p) => {
@@ -343,9 +348,23 @@ export function initUI() {
     saveConfig(state.config);
     syncPanelUI();
   });
+  document.querySelectorAll('[data-flare-shape]').forEach((b) => {
+    b.addEventListener('click', () => {
+      if (!VALID_FLARE_SHAPES.has(b.dataset.flareShape)) return;
+      state.config.universe.flareShape = b.dataset.flareShape;
+      syncPanelUI();
+      saveConfig(state.config);
+    });
+  });
   $('btnCenterFlare').addEventListener('click', () => {
     state.config.universe.flareX = 0;
     state.config.universe.flareY = 0;
+    saveConfig(state.config);
+    syncPanelUI();
+  });
+  $('btnResetFlareAngles').addEventListener('click', () => {
+    state.config.universe.flareAngle = 0;
+    state.config.universe.streakAngle = 0;
     saveConfig(state.config);
     syncPanelUI();
   });
@@ -445,7 +464,7 @@ export function initUI() {
   });
 
   $('btnImport').addEventListener('click', async () => {
-    const text = window.prompt('Paste saved Config JSON (v3–v7):');
+    const text = window.prompt('Paste saved Config JSON (v3–v8):');
     if (!text) return;
     if (text.length > MAX_JSON_BYTES) { showToast('Config JSON exceeds 32 KB limit.', true); return; }
     try {

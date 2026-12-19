@@ -344,7 +344,17 @@ export function initInput() {
       return;
     }
     if (state.calibrating && state.activeTab === 'stageBg' && state.stageMode === 'dragFlare' && state.config.backdrop === 'universe') {
-      state.config.universe.flareSize = clamp(state.config.universe.flareSize * factor, 0.25, 2.5);
+      const u = state.config.universe;
+      const wrapDeg = (deg) => ((((deg + 180) % 360) + 360) % 360) - 180;
+      const degStep = clamp(e.deltaY, -240, 240) * 0.08;
+      if (e.altKey) {
+        u.streakAngle = wrapDeg(u.streakAngle + degStep);
+      } else if (e.shiftKey) {
+        if (u.flareShape === 'orb') u.streakAngle = wrapDeg(u.streakAngle + degStep);
+        else u.flareAngle = wrapDeg(u.flareAngle + degStep);
+      } else {
+        u.flareSize = clamp(u.flareSize * factor, 0.25, 2.5);
+      }
       syncPanelUI();
       saveConfig(state.config);
       return;

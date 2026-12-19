@@ -1,4 +1,4 @@
-import { UNIVERSE_MAX_TEX_DIM, clamp, smoothstep } from './config.js';
+import { UNIVERSE_MAX_TEX_DIM, FLARE_SHAPES, clamp, smoothstep } from './config.js';
 import { ctx, state, pool, cam, pointer, universeState } from './state.js';
 
 const HERO_STAR_COUNT = 140;
@@ -8,9 +8,12 @@ const MAX_METEORS = 24;
 const MAX_BURST_QUEUE = 6;
 const MAX_SPAWNS_PER_FRAME = 2;
 const TAU = Math.PI * 2;
+const DEG_TO_RAD = Math.PI / 180;
 const RADIANT_ANGLE = 0.42;
 const FLARE_BASE_SCALE = 0.22;
+const CROWN_HALF_ARC = 1.85;
 const MAX_METEOR_TAIL_FRAC = 0.34;
+const FLARE_SHAPE_INDEX = Object.fromEntries(FLARE_SHAPES.map((k, i) => [k, i]));
 const GHOST_SPECS = [
   { t: 0.48, radius: 0.14, gain: 0.065, ring: false },
   { t: -0.42, radius: 0.20, gain: 0.060, ring: false },
@@ -41,10 +44,13 @@ const FS_SRC = `#version 300 es
   uniform float uMilkyWay;
   uniform float uDensity;
   uniform float uTwinkle;
+  uniform int   uFlareShape;
   uniform vec2  uFlarePos;
   uniform vec2  uFlareAxis;
   uniform vec4  uFlareParams;
   uniform vec4  uFlareOptics;
+  uniform vec4  uFlareGeo;
+  uniform vec4  uStreakGeo;
 
   float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -134,12 +140,30 @@ const FS_SRC = `#version 300 es
     return (core * (0.28 + 0.92 * magPow) + halo) * cellFade * clamp(tw, 0.65, 1.25);
   }
 
+  float taperedSpike(vec2 ds, float spikeAng, float rBase, float rLen, float wBase, float softT, float shim) {
+    vec2 dir = vec2(sin(spikeAng), cos(spikeAng));
+    float along = dot(ds, dir);
+    if (along <= rBase * 0.25) return 0.0;
+    float perp = abs(ds.x * dir.y - ds.y * dir.x);
+    float t = clamp((along - rBase) / max(rLen, 0.01), 0.0, 1.0);
+    float radEnv = smoothstep(rBase * 0.35, rBase * 1.15, along) * pow(max(1.0 - t, 0.0), mix(1.45, 1.10, softT));
+    float w = max(wBase * mix(1.0, mix(0.06, 0.16, softT), pow(t, 0.85)), 0.0008);
+    float q = perp / w;
+    float beam = exp(-q * q * mix(2.2, 1.35, softT)) + 0.28 * exp(-q * mix(1.6, 1.0, softT));
+    return beam * radEnv * (1.0 + shim);
+  }
+
   float evalCenterFlare(vec2 uv) {
     float intensity = uFlareParams.x * uFlareParams.w;
     if (intensity <= 0.002) return 0.0;
 
     float sz = max(uFlareParams.y, 0.02);
     float softT = clamp((uFlareParams.z - 0.2) / 1.8, 0.0, 1.0);
+    float spread = max(uFlareGeo.x, 0.2);
+    float rays = clamp(floor(uFlareGeo.y + 0.5), 3.0, 15.0);
+    float shimPhase = uStreakGeo.z;
+    float shimGain = min(uStreakGeo.w, 1.6) * 0.08;
+
     vec2 d = uv - uFlarePos;
     float r = length(d);
 
@@ -152,21 +176,120 @@ const FS_SRC = `#version 300 es
     float core = (1.0 / pow(1.0 + rc * rc, mix(2.2, 1.55, softT))) * mix(1.35, 0.85, softT);
     float midBloom = (1.0 / pow(1.0 + rm * rm, mix(1.75, 1.35, softT))) * mix(0.42, 0.52, softT);
     float veil = exp(-r / max(veilR, 0.001)) * mix(0.15, 0.26, softT) * smoothstep(veilR * 4.5, 0.0, r);
-    float total = core + midBloom + veil;
+    // Temper core inside eclipse/sculpted shapes so portrait features stay crisp
+    float coreWeight = uFlareShape == 3 ? (0.18 + 0.22 * softT) : (uFlareShape == 0 ? 1.0 : 0.84);
+    float total = (core + midBloom) * coreWeight + veil;
+
+    if (uFlareShape != 0) {
+      vec2 ds = vec2(uFlareGeo.z * d.x - uFlareGeo.w * d.y, uFlareGeo.w * d.x + uFlareGeo.z * d.y);
+      float safeDy = abs(ds.y) < 0.00005 ? (ds.y < 0.0 ? -0.00005 : 0.00005) : ds.y;
+      float thetaZ = atan(ds.x, safeDy);
+
+      if (uFlareShape == 1) {
+        // Liberty Crown: zenith-aligned clamped O(1) tapered spikes + filigree + diadem arch
+        float halfArc = 1.85;
+        float stepAng = (halfArc * 2.0) / max(rays - 1.0, 1.0);
+        float halfN = (rays - 1.0) * 0.5;
+        float pIdx = clamp(floor(thetaZ / stepAng + halfN + 0.5) - halfN, -halfN, halfN);
+        float crownGrad = 1.0 - 0.24 * pow(abs(pIdx) / max(halfN, 1.0), 1.6);
+        float rBase = sz * 0.30 * spread;
+        float rLen = sz * 1.95 * spread * crownGrad;
+        float wBase = sz * mix(0.055, 0.115, softT) * clamp(7.0 / rays, 0.52, 1.35);
+        float pShim = shimGain * sin(shimPhase + pIdx * 1.73);
+        float crownSum = taperedSpike(ds, pIdx * stepAng, rBase, rLen, wBase, softT, pShim) * 0.92;
+
+        float sHalf = max(halfN - 0.5, 0.0);
+        float sIdx = clamp(floor(thetaZ / stepAng + sHalf + 0.5) - sHalf, -sHalf, sHalf);
+        float sGrad = 1.0 - 0.20 * pow(abs(sIdx) / max(halfN, 1.0), 1.5);
+        float sShim = shimGain * cos(shimPhase * 1.17 + sIdx * 2.11);
+        crownSum += taperedSpike(ds, sIdx * stepAng, rBase * 0.95, sz * 1.12 * spread * sGrad, wBase * 0.52, softT, sShim) * 0.36;
+
+        float arcMask = smoothstep(halfArc + 0.24, halfArc - 0.08, abs(thetaZ));
+        float bandW = sz * mix(0.045, 0.095, softT) * spread;
+        float dBand = (r - rBase * 1.08) / max(bandW, 0.001);
+        crownSum += exp(-dBand * dBand) * arcMask * 0.34;
+        total += crownSum;
+      } else if (uFlareShape == 2) {
+        // Celestial Gloria 360-degree alternating sunburst
+        float stepAng = 6.2831853 / rays;
+        float pIdx = floor(thetaZ / stepAng + 0.5);
+        float rBase = sz * 0.16 * spread;
+        float rLen = sz * 2.15 * spread;
+        float wBase = sz * mix(0.050, 0.110, softT) * clamp(7.0 / rays, 0.50, 1.35);
+        float pShim = shimGain * sin(shimPhase + pIdx * 1.91);
+        float sunSum = taperedSpike(ds, pIdx * stepAng, rBase, rLen, wBase, softT, pShim) * 0.84;
+
+        float sIdx = floor(thetaZ / stepAng) + 0.5;
+        float sShim = shimGain * cos(shimPhase * 1.13 + sIdx * 2.37);
+        sunSum += taperedSpike(ds, sIdx * stepAng, rBase * 0.92, rLen * 0.62, wBase * 0.54, softT, sShim) * 0.38;
+        total += sunSum;
+      } else if (uFlareShape == 3) {
+        // Solar Eclipse Aureole: asymmetric corona limb + streamers + rotating diamond ring
+        float ringR = sz * 0.88 * spread;
+        float dr = r - ringR;
+        float limbW = dr < 0.0 ? sz * mix(0.032, 0.085, softT) * spread : sz * mix(0.14, 0.34, softT) * spread;
+        float limb = exp(-(dr * dr) / max(limbW * limbW, 0.0001));
+        float rimW = sz * mix(0.016, 0.042, softT) * spread;
+        float rim = exp(-(dr * dr) / max(rimW * rimW, 0.00005)) * 0.72;
+        float streamWave = pow(max(0.5 + 0.5 * cos(thetaZ * rays + sin(thetaZ * 2.0 + shimPhase * 0.5) * 0.25), 0.0), 2.4);
+        float streamers = smoothstep(ringR * 0.88, ringR * 1.05, r)
+                        * exp(-max(dr, 0.0) / max(sz * 0.85 * spread, 0.01))
+                        * (0.20 + 0.32 * streamWave);
+
+        vec2 dJewel = ds - vec2(0.0, ringR);
+        float rJ = length(dJewel);
+        float jCoreR = sz * mix(0.045, 0.095, softT);
+        float jGlowR = sz * mix(0.22, 0.42, softT);
+        float jewel = (1.0 / pow(1.0 + (rJ * rJ) / max(jCoreR * jCoreR, 0.00008), 1.8)) * 1.15
+                    + exp(-rJ / max(jGlowR, 0.001)) * 0.32;
+        float jGlint = exp(-abs(dJewel.y) / max(sz * 0.018, 0.0005))
+                     / (1.0 + (dJewel.x * dJewel.x) / max(sz * sz * 0.16, 0.0005)) * 0.45;
+        total += limb * 0.42 + rim + streamers + (jewel + jGlint) * (1.0 + shimGain * sin(shimPhase));
+      } else if (uFlareShape == 4) {
+        // Haute Cinema Cross: diametrically symmetric paired pinched blades
+        float pairs = clamp(floor((rays + 1.0) * 0.5), 2.0, 7.0);
+        float stepAng = 3.14159265 / pairs;
+        float localA = mod(thetaZ + stepAng * 0.5, stepAng) - stepAng * 0.5;
+        float perp = r * abs(sin(localA));
+        float along = r * abs(cos(localA));
+        float bladeL = sz * 1.85 * spread;
+        float bladeW = sz * (mix(0.014, 0.036, softT) + 0.022 * along / max(bladeL, 0.01));
+        float xFall = 1.0 / pow(1.0 + (along * along) / max(bladeL * bladeL, 0.0004), 1.25);
+        float spine = exp(-perp / max(bladeW, 0.0004)) * 0.72 + exp(-perp / max(bladeW * 3.0, 0.001)) * 0.18;
+        float bIdx = floor((thetaZ + stepAng * 0.5) / stepAng);
+        total += spine * xFall * smoothstep(bladeL * 3.8, 0.0, along) * (1.0 + shimGain * sin(shimPhase + bIdx * 1.7));
+      } else if (uFlareShape == 5) {
+        // Aperture Prism Halo: O(1) polygonal diaphragm field + concentric interference ring
+        float sides = clamp(floor((rays + 3.0) * 0.5), 5.0, 9.0);
+        float sector = 6.2831853 / sides;
+        float halfSec = sector * 0.5;
+        float localA = mod(thetaZ + halfSec, sector) - halfSec;
+        float polyR = r * cos(localA) / max(cos(halfSec), 0.25);
+        float rimR = sz * 0.85 * spread;
+        float rimW = sz * mix(0.042, 0.105, softT) * spread;
+        float d1 = (polyR - rimR) / max(rimW, 0.001);
+        float d2 = (polyR - rimR * 1.48) / max(rimW * 1.45, 0.001);
+        float cornerGlint = pow(clamp(abs(localA) / max(halfSec, 0.01), 0.0, 1.0), 4.0) * exp(-d1 * d1 * 0.45) * 0.36;
+        float innerVeil = smoothstep(rimR * 1.05, rimR * 0.45, polyR) * 0.12;
+        total += (exp(-d1 * d1) * 0.68 + exp(-d2 * d2) * 0.24 + cornerGlint + innerVeil)
+               * (1.0 + shimGain * cos(shimPhase + localA * 2.0));
+      }
+    }
 
     float streakGain = uFlareOptics.x;
     if (streakGain > 0.002) {
-      vec2 dr = vec2(uFlareOptics.z * d.x - uFlareOptics.w * d.y, uFlareOptics.w * d.x + uFlareOptics.z * d.y);
-      float sW = sz * mix(1.55, 2.35, softT);
-      float sY = sz * (mix(0.016, 0.042, softT) + 0.028 * abs(dr.x) / max(sW, 0.01));
-      float xFall = 1.0 / (1.0 + (dr.x * dr.x) / max(sW * sW, 0.0004));
-      float yFall = exp(-abs(dr.y) / max(sY, 0.0005));
-      float wideStreak = (1.0 / (1.0 + (dr.x * dr.x) / max(sW * sW * 2.2, 0.001)))
-                       * exp(-abs(dr.y) / max(sY * 3.4, 0.001));
-      float safeX = abs(dr.x) < 0.00005 ? 0.00005 : dr.x;
-      float lobes = pow(max(0.5 + 0.5 * cos(atan(dr.y, safeX) * 6.0), 0.0), 3.0);
-      float diff = lobes * exp(-r / max(sz * 0.65, 0.001)) * smoothstep(0.0, sz * 0.08, r);
-      total += (xFall * yFall * 0.42 + wideStreak * 0.11 + diff * 0.075) * streakGain;
+      vec2 dt = vec2(uFlareOptics.z * d.x - uFlareOptics.w * d.y, uFlareOptics.w * d.x + uFlareOptics.z * d.y);
+      float sLen = max(uStreakGeo.x, 0.15);
+      float sWid = max(uStreakGeo.y, 0.20);
+      float thickNorm = 1.0 / sqrt(max(sWid, 0.35));
+      float sW = sz * mix(1.45, 2.25, softT) * sLen;
+      float sY = sz * (mix(0.014, 0.038, softT) + 0.024 * abs(dt.x) / max(sW, 0.01)) * sWid;
+      float xFall = 1.0 / pow(1.0 + (dt.x * dt.x) / max(sW * sW, 0.0004), 1.15);
+      float edgeCut = smoothstep(sW * 4.5, 0.0, abs(dt.x));
+      float spine = xFall * exp(-abs(dt.y) / max(sY, 0.0004)) * 0.44 * thickNorm;
+      float sheath = (1.0 / (1.0 + (dt.x * dt.x) / max(sW * sW * 2.1, 0.001)))
+                   * exp(-abs(dt.y) / max(sY * 3.2, 0.001)) * 0.12 * thickNorm;
+      total += (spine + sheath) * edgeCut * streakGain;
     }
 
     float ghostGain = uFlareOptics.y;
@@ -278,7 +401,7 @@ const meteorPool = Array.from({ length: MAX_METEORS }, () => ({
 const UNIFORM_NAMES = [
   'uRes', 'uTime', 'uDrift', 'uOffset',
   'uZoom', 'uAngle', 'uMilkyWay', 'uDensity', 'uTwinkle',
-  'uFlarePos', 'uFlareAxis', 'uFlareParams', 'uFlareOptics'
+  'uFlareShape', 'uFlarePos', 'uFlareAxis', 'uFlareParams', 'uFlareOptics', 'uFlareGeo', 'uStreakGeo'
 ];
 
 function mulberry32(seed) {
@@ -472,8 +595,19 @@ function computeFlareLayout(vw, vh) {
 }
 
 export function getFlareScreenPos() {
+  const u = state.config.universe;
   const layout = computeFlareLayout(state.vw, state.vh);
-  return { x: layout.x, y: layout.y, optX: layout.optX, optY: layout.optY };
+  return {
+    x: layout.x,
+    y: layout.y,
+    optX: layout.optX,
+    optY: layout.optY,
+    shape: u.flareShape,
+    shapeAngleRad: u.flareAngle * DEG_TO_RAD + universeState.flareRoll,
+    streakAngleRad: u.streakAngle * DEG_TO_RAD + universeState.flareRoll,
+    streakGain: u.flareStreak,
+    streakLen: u.streakLength
+  };
 }
 
 export function stepUniverse(dt) {
@@ -653,13 +787,35 @@ function drawStarGroup(stars, nowSec, vw, vh, u, countLimit) {
   }
 }
 
+function drawFallbackSpike(ang, rBase, rLen, wBase, alpha) {
+  ctx.save();
+  ctx.rotate(ang);
+  const g = ctx.createLinearGradient(0, -rBase, 0, -(rBase + rLen));
+  g.addColorStop(0, `rgba(255,255,255,${alpha})`);
+  g.addColorStop(0.55, `rgba(255,255,255,${alpha * 0.35})`);
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(-wBase, -rBase);
+  ctx.lineTo(0, -(rBase + rLen));
+  ctx.lineTo(wBase, -rBase);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
 function drawFallbackFlare(layout, u) {
   const intensity = u.flareIntensity * universeState.flareBreath;
   if (intensity <= 0.002) return;
 
   const sz = Math.max(12, u.flareSize * layout.minDim * FLARE_BASE_SCALE);
   const softT = clamp((u.flareSoftness - 0.2) / 1.8, 0, 1);
-  const coreA = clamp(intensity * 0.72, 0, 0.95);
+  const spread = Math.max(0.3, u.flareSpread);
+  const rays = clamp(Math.round(u.flareRays), 3, 15);
+  const shapeRad = u.flareAngle * DEG_TO_RAD + universeState.flareRoll;
+  const streakRad = u.streakAngle * DEG_TO_RAD + universeState.flareRoll;
+  const coreScale = u.flareShape === 'eclipse' ? (0.20 + 0.20 * softT) : (u.flareShape === 'orb' ? 1.0 : 0.84);
+  const coreA = clamp(intensity * 0.72 * coreScale, 0, 0.95);
   const veilR = sz * (1.5 + softT * 1.4);
 
   ctx.save();
@@ -668,20 +824,105 @@ function drawFallbackFlare(layout, u) {
   const halo = ctx.createRadialGradient(layout.x, layout.y, 0, layout.x, layout.y, veilR);
   halo.addColorStop(0.0, `rgba(255,255,255,${coreA})`);
   halo.addColorStop(0.16 + softT * 0.10, `rgba(255,255,255,${coreA * 0.42})`);
-  halo.addColorStop(0.48, `rgba(255,255,255,${coreA * 0.12})`);
+  halo.addColorStop(0.48, `rgba(255,255,255,${clamp(intensity * 0.12, 0, 0.5)})`);
   halo.addColorStop(1.0, 'rgba(255,255,255,0)');
   ctx.fillStyle = halo;
   ctx.beginPath();
   ctx.arc(layout.x, layout.y, veilR, 0, TAU);
   ctx.fill();
 
-  if (u.flareStreak > 0.005) {
-    const sW = sz * (2.2 + softT * 1.2);
-    const sH = sz * (0.045 + softT * 0.04);
-    const sAlpha = clamp(intensity * u.flareStreak * 0.28, 0, 0.72);
+  if (u.flareShape !== 'orb') {
     ctx.save();
     ctx.translate(layout.x, layout.y);
-    ctx.rotate(universeState.flareRoll);
+    ctx.rotate(shapeRad);
+    const shapeA = clamp(intensity * 0.56, 0, 0.88);
+    if (u.flareShape === 'crown') {
+      const halfN = (rays - 1) * 0.5;
+      const step = (CROWN_HALF_ARC * 2) / Math.max(rays - 1, 1);
+      const rBase = sz * 0.30 * spread;
+      const wBase = sz * (0.06 + 0.05 * softT) * clamp(7 / rays, 0.52, 1.35);
+      for (let i = 0; i < rays; i++) {
+        const idx = i - halfN;
+        const grad = 1 - 0.24 * Math.pow(Math.abs(idx) / Math.max(halfN, 1), 1.6);
+        drawFallbackSpike(idx * step, rBase, sz * 1.95 * spread * grad, wBase, shapeA);
+        if (i < rays - 1) {
+          drawFallbackSpike((idx + 0.5) * step, rBase * 0.95, sz * 1.10 * spread * grad, wBase * 0.52, shapeA * 0.42);
+        }
+      }
+      ctx.strokeStyle = `rgba(255,255,255,${shapeA * 0.42})`;
+      ctx.lineWidth = Math.max(1.5, sz * 0.06 * spread);
+      ctx.beginPath();
+      ctx.arc(0, 0, rBase * 1.08, -Math.PI * 0.5 - CROWN_HALF_ARC, -Math.PI * 0.5 + CROWN_HALF_ARC);
+      ctx.stroke();
+    } else if (u.flareShape === 'sunburst') {
+      const step = TAU / rays;
+      const rBase = sz * 0.16 * spread;
+      const wBase = sz * (0.055 + 0.05 * softT) * clamp(7 / rays, 0.50, 1.35);
+      for (let i = 0; i < rays; i++) {
+        drawFallbackSpike(i * step, rBase, sz * 2.15 * spread, wBase, shapeA * 0.9);
+        drawFallbackSpike((i + 0.5) * step, rBase * 0.92, sz * 1.32 * spread, wBase * 0.54, shapeA * 0.42);
+      }
+    } else if (u.flareShape === 'eclipse') {
+      const ringR = sz * 0.88 * spread;
+      ctx.strokeStyle = `rgba(255,255,255,${shapeA * 0.92})`;
+      ctx.lineWidth = Math.max(1.5, sz * (0.04 + 0.05 * softT) * spread);
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR, 0, TAU);
+      ctx.stroke();
+      const jR = sz * (0.28 + 0.18 * softT);
+      const jg = ctx.createRadialGradient(0, -ringR, 0, 0, -ringR, jR);
+      jg.addColorStop(0, `rgba(255,255,255,${clamp(intensity * 0.9, 0, 1)})`);
+      jg.addColorStop(0.35, `rgba(255,255,255,${shapeA * 0.45})`);
+      jg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = jg;
+      ctx.beginPath();
+      ctx.arc(0, -ringR, jR, 0, TAU);
+      ctx.fill();
+    } else if (u.flareShape === 'cross') {
+      const pairs = clamp(Math.floor((rays + 1) * 0.5), 2, 7);
+      const step = Math.PI / pairs;
+      const bL = sz * 1.95 * spread;
+      const bW = sz * (0.045 + 0.04 * softT);
+      for (let i = 0; i < pairs; i++) {
+        ctx.save();
+        ctx.rotate(i * step);
+        ctx.scale(bW / Math.max(bL, 1), 1);
+        const cg = ctx.createRadialGradient(0, 0, 0, 0, 0, bL);
+        cg.addColorStop(0, `rgba(255,255,255,${shapeA * 0.85})`);
+        cg.addColorStop(0.45, `rgba(255,255,255,${shapeA * 0.25})`);
+        cg.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = cg;
+        ctx.beginPath();
+        ctx.arc(0, 0, bL, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      }
+    } else if (u.flareShape === 'prism') {
+      const sides = clamp(Math.floor((rays + 3) * 0.5), 5, 9);
+      const rimR = sz * 0.85 * spread;
+      ctx.strokeStyle = `rgba(255,255,255,${shapeA * 0.78})`;
+      ctx.lineWidth = Math.max(1.5, sz * (0.06 + 0.05 * softT) * spread);
+      ctx.beginPath();
+      for (let i = 0; i <= sides; i++) {
+        const a = (i / sides) * TAU - Math.PI * 0.5;
+        const px = Math.cos(a) * rimR;
+        const py = Math.sin(a) * rimR;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  if (u.flareStreak > 0.005) {
+    const sW = sz * (2.1 + softT * 1.2) * Math.max(0.2, u.streakLength);
+    const sH = sz * (0.042 + softT * 0.038) * Math.max(0.25, u.streakWidth);
+    const sAlpha = clamp((intensity * u.flareStreak * 0.30) / Math.sqrt(Math.max(u.streakWidth, 0.35)), 0, 0.72);
+    ctx.save();
+    ctx.translate(layout.x, layout.y);
+    ctx.rotate(streakRad);
     ctx.scale(1, sH / Math.max(sW, 1));
     const sGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, sW);
     sGrad.addColorStop(0, `rgba(255,255,255,${sAlpha})`);
@@ -843,6 +1084,9 @@ export function drawUniverse(now) {
     uniGl.uniform1f(uniUniforms.uMilkyWay, u.milkyWay);
     uniGl.uniform1f(uniUniforms.uDensity, u.density);
     uniGl.uniform1f(uniUniforms.uTwinkle, u.twinkle);
+    const shapeRad = u.flareAngle * DEG_TO_RAD + universeState.flareRoll;
+    const streakRad = u.streakAngle * DEG_TO_RAD + universeState.flareRoll;
+    uniGl.uniform1i(uniUniforms.uFlareShape, FLARE_SHAPE_INDEX[u.flareShape] ?? 0);
     uniGl.uniform2f(uniUniforms.uFlarePos, flareLayout.uvX, flareLayout.uvY);
     uniGl.uniform2f(uniUniforms.uFlareAxis, flareLayout.optUvX, flareLayout.optUvY);
     uniGl.uniform4f(
@@ -856,8 +1100,22 @@ export function drawUniverse(now) {
       uniUniforms.uFlareOptics,
       u.flareStreak,
       u.flareGhosts,
-      Math.cos(universeState.flareRoll),
-      Math.sin(universeState.flareRoll)
+      Math.cos(streakRad),
+      Math.sin(streakRad)
+    );
+    uniGl.uniform4f(
+      uniUniforms.uFlareGeo,
+      u.flareSpread,
+      u.flareRays,
+      Math.cos(shapeRad),
+      Math.sin(shapeRad)
+    );
+    uniGl.uniform4f(
+      uniUniforms.uStreakGeo,
+      u.streakLength,
+      u.streakWidth,
+      universeState.camPhaseB * 2.0 + universeState.camPhaseC,
+      u.flareMotion
     );
     uniGl.drawArrays(uniGl.TRIANGLES, 0, 3);
 

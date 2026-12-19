@@ -195,7 +195,7 @@
 
       <div id="stageBgControls" class="tab-pane">
         <div class="tip">
-          Pick <b>L1</b>, <b>L2</b>, <b>Stars</b>, or <b>Flare</b> to drag directly on stage &amp; scroll-wheel resize. <b>Universe</b> stays behind both layers.
+          Pick <b>L1</b>, <b>L2</b>, <b>Stars</b>, or <b>Flare</b> to drag &amp; scroll-wheel resize (<b>Shift/Alt + Wheel</b> rotates flare &amp; streak).
         </div>
 
         <div class="pill-row pill-row--mb" id="stageModePills">
@@ -266,16 +266,35 @@
         <div class="row"><label>Cursor Star Wake <span class="val" id="v_uni_cursorWake"></span></label><input data-universe="cursorWake" type="range" min="0" max="1.5" step="0.05" /></div>
 
         <div class="section-title">Center Optical Flare</div>
+        <div id="flareShapePills">
+          <button class="pill" data-flare-shape="orb">Orb</button>
+          <button class="pill active" data-flare-shape="crown">Crown</button>
+          <button class="pill" data-flare-shape="sunburst">Sunburst</button>
+          <button class="pill" data-flare-shape="eclipse">Eclipse</button>
+          <button class="pill" data-flare-shape="cross">Cross</button>
+          <button class="pill" data-flare-shape="prism">Prism</button>
+        </div>
         <div class="row"><label>Flare Intensity <span class="val" id="v_uni_flareIntensity"></span></label><input data-universe="flareIntensity" type="range" min="0" max="2" step="0.05" /></div>
         <div class="row"><label>Flare Size <span class="val" id="v_uni_flareSize"></span></label><input data-universe="flareSize" type="range" min="0.25" max="2.5" step="0.05" /></div>
         <div class="row"><label>Flare Softness <span class="val" id="v_uni_flareSoftness"></span></label><input data-universe="flareSoftness" type="range" min="0.2" max="2" step="0.05" /></div>
-        <div class="row"><label>Anamorphic Streak <span class="val" id="v_uni_flareStreak"></span></label><input data-universe="flareStreak" type="range" min="0" max="2" step="0.05" /></div>
+        <div class="row"><label>Shape Reach <span class="val" id="v_uni_flareSpread"></span></label><input data-universe="flareSpread" type="range" min="0.3" max="2.5" step="0.05" /></div>
+        <div class="row"><label>Shape Rays <span class="val" id="v_uni_flareRays"></span></label><input data-universe="flareRays" type="range" min="3" max="15" step="1" /></div>
+        <div class="row"><label>Shape Angle (°) <span class="val" id="v_uni_flareAngle"></span></label><input data-universe="flareAngle" type="range" min="-180" max="180" step="1" /></div>
+
+        <div class="section-title">Anamorphic Streak</div>
+        <div class="row"><label>Streak Intensity <span class="val" id="v_uni_flareStreak"></span></label><input data-universe="flareStreak" type="range" min="0" max="2" step="0.05" /></div>
+        <div class="row"><label>Streak Length <span class="val" id="v_uni_streakLength"></span></label><input data-universe="streakLength" type="range" min="0.2" max="2.5" step="0.05" /></div>
+        <div class="row"><label>Streak Thickness <span class="val" id="v_uni_streakWidth"></span></label><input data-universe="streakWidth" type="range" min="0.25" max="2.5" step="0.05" /></div>
+        <div class="row"><label>Streak Angle (°) <span class="val" id="v_uni_streakAngle"></span></label><input data-universe="streakAngle" type="range" min="-180" max="180" step="1" /></div>
+
+        <div class="section-title">Flare Camera &amp; Center</div>
         <div class="row"><label>Lens Ghosts <span class="val" id="v_uni_flareGhosts"></span></label><input data-universe="flareGhosts" type="range" min="0" max="2" step="0.05" /></div>
         <div class="row"><label>Camera Motion <span class="val" id="v_uni_flareMotion"></span></label><input data-universe="flareMotion" type="range" min="0" max="2" step="0.05" /></div>
         <div class="row"><label>Center X <span class="val" id="v_uni_flareX"></span></label><input data-universe="flareX" type="range" min="-0.5" max="0.5" step="0.005" /></div>
         <div class="row"><label>Center Y <span class="val" id="v_uni_flareY"></span></label><input data-universe="flareY" type="range" min="-0.5" max="0.5" step="0.005" /></div>
         <div class="action-row action-row--mb">
           <button class="btn" id="btnCenterFlare">Center Flare</button>
+          <button class="btn" id="btnResetFlareAngles">Zero Angles</button>
         </div>
 
         <div class="section-title">Shooting Stars</div>

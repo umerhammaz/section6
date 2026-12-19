@@ -557,7 +557,7 @@ function drawFlareCalibrationReticle() {
     state.config.backdrop !== 'universe'
   ) return;
 
-  const { x, y, optX, optY } = getFlareScreenPos();
+  const { x, y, optX, optY, shape, shapeAngleRad, streakAngleRad, streakGain, streakLen } = getFlareScreenPos();
   ctx.save();
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
   ctx.lineWidth = 1;
@@ -567,6 +567,18 @@ function drawFlareCalibrationReticle() {
   ctx.lineTo(x, y);
   ctx.stroke();
   ctx.setLineDash([]);
+
+  if (streakGain > 0.01) {
+    const sHalf = 22 * clamp(streakLen, 0.4, 2.2);
+    const sx = Math.cos(streakAngleRad) * sHalf;
+    const sy = Math.sin(streakAngleRad) * sHalf;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.52)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x - sx, y - sy);
+    ctx.lineTo(x + sx, y + sy);
+    ctx.stroke();
+  }
 
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.92)';
   ctx.lineWidth = 1.25;
@@ -580,6 +592,12 @@ function drawFlareCalibrationReticle() {
   ctx.lineTo(x, y - 5);
   ctx.moveTo(x, y + 5);
   ctx.lineTo(x, y + 16);
+  if (shape !== 'orb') {
+    const ax = Math.sin(shapeAngleRad);
+    const ay = -Math.cos(shapeAngleRad);
+    ctx.moveTo(x + ax * 10, y + ay * 10);
+    ctx.lineTo(x + ax * 22, y + ay * 22);
+  }
   ctx.stroke();
 
   ctx.fillStyle = '#fff';

@@ -22,6 +22,8 @@ export const BG_ORDER = ['black', 'studio', 'checker', 'transparent', 'light', '
 export const VALID_BACKDROPS = new Set(BG_ORDER);
 export const VALID_BG_FITS = new Set(['cover', 'portrait', 'contain']);
 export const VALID_BG_BLENDS = new Set(['source-over', 'screen', 'lighten', 'soft-light']);
+export const FLARE_SHAPES = ['orb', 'crown', 'sunburst', 'eclipse', 'cross', 'prism'];
+export const VALID_FLARE_SHAPES = new Set(FLARE_SHAPES);
 
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -65,8 +67,11 @@ export const UNIVERSE_SCHEMA = {
   milkyWay: [0, 2.0], angle: [-180, 180], density: [0.2, 2.0],
   twinkle: [0, 2.0], drift: [0, 2.5], parallax: [0, 1.5],
   cursorWake: [0, 1.5], offsetX: [-4.0, 4.0], offsetY: [-4.0, 4.0],
+  flareShape: { enum: VALID_FLARE_SHAPES },
   flareIntensity: [0, 2.0], flareSize: [0.25, 2.5], flareSoftness: [0.2, 2.0],
-  flareStreak: [0, 2.0], flareGhosts: [0, 2.0], flareMotion: [0, 2.0],
+  flareSpread: [0.3, 2.5], flareRays: [3, 15], flareAngle: [-180, 180],
+  flareStreak: [0, 2.0], streakLength: [0.2, 2.5], streakWidth: [0.25, 2.5], streakAngle: [-180, 180],
+  flareGhosts: [0, 2.0], flareMotion: [0, 2.0],
   flareX: [-0.5, 0.5], flareY: [-0.5, 0.5],
   meteorRate: [0, 4.0], meteorSpeed: [0.4, 3.0], meteorBrightness: [0.2, 2.0]
 };
@@ -87,7 +92,7 @@ export const PORTRAIT_LAYER_SCHEMA = {
 
 export function createDefaultConfig() {
   return {
-    version: 7,
+    version: 8,
     backdrop: 'black',
     leftEye: {
       x: 0.4685, y: 0.4310, rx: 0.0425, ry: 0.0155, angle: -20.0,
@@ -147,10 +152,17 @@ export function createDefaultConfig() {
       cursorWake: REDUCED_MOTION ? 0.05 : 0.55,
       offsetX: 0,
       offsetY: 0,
+      flareShape: 'crown',
       flareIntensity: 0.90,
       flareSize: 1.00,
       flareSoftness: 1.15,
+      flareSpread: 1.00,
+      flareRays: 7,
+      flareAngle: 0,
       flareStreak: 0.65,
+      streakLength: 1.00,
+      streakWidth: 1.00,
+      streakAngle: 0,
       flareGhosts: 0.55,
       flareMotion: REDUCED_MOTION ? 0.15 : 0.85,
       flareX: 0,
@@ -231,6 +243,10 @@ export function sanitizeConfig(raw) {
     if (a0.enabled && Math.abs(a0.pivotX - 0.5730) < 0.0002 && Math.abs(a0.pivotY - 0.6845) < 0.0002) {
       a0.enabled = false;
     }
+  }
+  clean.universe.flareRays = clamp(Math.round(clean.universe.flareRays), 3, 15);
+  if (!(Number(raw.version) >= 8) && !(raw.universe && Object.prototype.hasOwnProperty.call(raw.universe, 'flareShape'))) {
+    clean.universe.flareShape = 'orb';
   }
   return clean;
 }
