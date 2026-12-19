@@ -1,9 +1,22 @@
-import { UNIVERSE_MAX_TEX_DIM, REDUCED_MOTION, clamp } from './config.js';
+import { UNIVERSE_MAX_TEX_DIM, clamp, smoothstep } from './config.js';
 import { ctx, state, pool, cam, pointer, universeState } from './state.js';
 
 const HERO_STAR_COUNT = 140;
 const FALLBACK_STAR_COUNT = 220;
 const FALLBACK_MAX_DIM = 1440;
+const MAX_METEORS = 24;
+const MAX_BURST_QUEUE = 6;
+const MAX_SPAWNS_PER_FRAME = 2;
+const TAU = Math.PI * 2;
+const RADIANT_ANGLE = 0.42;
+const FLARE_BASE_SCALE = 0.22;
+const MAX_METEOR_TAIL_FRAC = 0.34;
+const GHOST_SPECS = [
+  { t: 0.48, radius: 0.14, gain: 0.065, ring: false },
+  { t: -0.42, radius: 0.20, gain: 0.060, ring: false },
+  { t: -0.88, radius: 0.34, gain: 0.055, ring: true },
+  { t: -1.38, radius: 0.09, gain: 0.075, ring: false }
+];
 
 const VS_SRC = `#version 300 es
   out vec2 vUv;
@@ -28,6 +41,10 @@ const FS_SRC = `#version 300 es
   uniform float uMilkyWay;
   uniform float uDensity;
   uniform float uTwinkle;
+  uniform vec2  uFlarePos;
+  uniform vec2  uFlareAxis;
+  uniform vec4  uFlareParams;
+  uniform vec4  uFlareOptics;
 
   float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -117,6 +134,70 @@ const FS_SRC = `#version 300 es
     return (core * (0.28 + 0.92 * magPow) + halo) * cellFade * clamp(tw, 0.65, 1.25);
   }
 
+  float evalCenterFlare(vec2 uv) {
+    float intensity = uFlareParams.x * uFlareParams.w;
+    if (intensity <= 0.002) return 0.0;
+
+    float sz = max(uFlareParams.y, 0.02);
+    float softT = clamp((uFlareParams.z - 0.2) / 1.8, 0.0, 1.0);
+    vec2 d = uv - uFlarePos;
+    float r = length(d);
+
+    float coreR = sz * mix(0.06, 0.16, softT);
+    float midR = sz * mix(0.24, 0.52, softT);
+    float veilR = sz * mix(0.68, 1.42, softT);
+    float rc = r / max(coreR, 0.001);
+    float rm = r / max(midR, 0.001);
+
+    float core = (1.0 / pow(1.0 + rc * rc, mix(2.2, 1.55, softT))) * mix(1.35, 0.85, softT);
+    float midBloom = (1.0 / pow(1.0 + rm * rm, mix(1.75, 1.35, softT))) * mix(0.42, 0.52, softT);
+    float veil = exp(-r / max(veilR, 0.001)) * mix(0.15, 0.26, softT) * smoothstep(veilR * 4.5, 0.0, r);
+    float total = core + midBloom + veil;
+
+    float streakGain = uFlareOptics.x;
+    if (streakGain > 0.002) {
+      vec2 dr = vec2(uFlareOptics.z * d.x - uFlareOptics.w * d.y, uFlareOptics.w * d.x + uFlareOptics.z * d.y);
+      float sW = sz * mix(1.55, 2.35, softT);
+      float sY = sz * (mix(0.016, 0.042, softT) + 0.028 * abs(dr.x) / max(sW, 0.01));
+      float xFall = 1.0 / (1.0 + (dr.x * dr.x) / max(sW * sW, 0.0004));
+      float yFall = exp(-abs(dr.y) / max(sY, 0.0005));
+      float wideStreak = (1.0 / (1.0 + (dr.x * dr.x) / max(sW * sW * 2.2, 0.001)))
+                       * exp(-abs(dr.y) / max(sY * 3.4, 0.001));
+      float safeX = abs(dr.x) < 0.00005 ? 0.00005 : dr.x;
+      float lobes = pow(max(0.5 + 0.5 * cos(atan(dr.y, safeX) * 6.0), 0.0), 3.0);
+      float diff = lobes * exp(-r / max(sz * 0.65, 0.001)) * smoothstep(0.0, sz * 0.08, r);
+      total += (xFall * yFall * 0.42 + wideStreak * 0.11 + diff * 0.075) * streakGain;
+    }
+
+    float ghostGain = uFlareOptics.y;
+    if (ghostGain > 0.002) {
+      vec2 axisVec = uFlarePos - uFlareAxis;
+      float ghostVis = (0.38 + 0.62 * smoothstep(0.005, 0.18, length(axisVec))) * ghostGain;
+
+      vec2 p0 = uFlareAxis + axisVec * 0.48;
+      float r0 = sz * 0.14;
+      float g0 = smoothstep(r0, r0 * 0.12, length(uv - p0)) * exp(-dot(p0, p0) * 1.1) * 0.065;
+
+      vec2 p1 = uFlareAxis - axisVec * 0.42;
+      float r1 = sz * 0.20;
+      float g1 = smoothstep(r1, r1 * 0.10, length(uv - p1)) * exp(-dot(p1, p1) * 1.1) * 0.060;
+
+      vec2 p2 = uFlareAxis - axisVec * 0.88;
+      float r2 = sz * 0.34;
+      float d2 = length(uv - p2);
+      float ringDist = (d2 - r2 * 0.82) / max(r2 * 0.22, 0.001);
+      float g2 = (exp(-ringDist * ringDist) * 0.055 + smoothstep(r2, 0.0, d2) * 0.015) * exp(-dot(p2, p2) * 1.1);
+
+      vec2 p3 = uFlareAxis - axisVec * 1.38;
+      float r3 = sz * 0.09;
+      float g3 = smoothstep(r3, 0.0, length(uv - p3)) * exp(-dot(p3, p3) * 1.1) * 0.075;
+
+      total += (g0 + g1 + g2 + g3) * ghostVis;
+    }
+
+    return total * intensity;
+  }
+
   void main() {
     float aspect = uRes.x / max(uRes.y, 1.0);
     vec2 uv = (vUv - 0.5) * vec2(aspect, 1.0);
@@ -152,7 +233,8 @@ const FS_SRC = `#version 300 es
     }
 
     float galLuma = max(galaxyLayer(sky + uDrift * 0.04) - 0.005, 0.0);
-    float mwOut = 1.0 - exp(-(mwLuma + galLuma));
+    float flareLuma = evalCenterFlare(uv);
+    float bgOut = 1.0 - exp(-(mwLuma + galLuma + flareLuma));
 
     float dens = clamp(uDensity, 0.2, 2.0);
     float bandBoost = band * trans * 0.20 * min(uMilkyWay, 1.3);
@@ -171,7 +253,11 @@ const FS_SRC = `#version 300 es
     stars += starLayer(sky * 1.08 + uDrift * 0.44 - 9.3, 26.0, tMid, bandBoost * 0.28, uTwinkle * 0.72, 0.08, 0.64) * 0.94;
     stars += starLayer(sky * 1.24 + uDrift * 0.64 + 13.1, 12.5, tBright, 0.0, uTwinkle * 0.90, 0.18, 0.78) * 1.15;
 
-    float outL = clamp(mwOut + stars, 0.0, 1.0);
+    float baseL = bgOut + stars * (1.0 - bgOut * 0.35);
+    // Sub-LSB triangular dither prevents 8-bit dark halo banding while preserving true #000 space
+    float dither = ((hash21(gl_FragCoord.xy) + hash21(gl_FragCoord.xy + 17.3) - 1.0) / 255.0)
+                 * smoothstep(0.0, 0.006, baseL);
+    float outL = clamp(baseL + dither, 0.0, 1.0);
     fragColor = vec4(outL, outL, outL, 1.0);
   }
 `;
@@ -183,12 +269,16 @@ let uniUniforms = {};
 let uniMaxTex = UNIVERSE_MAX_TEX_DIM;
 let fallbackCanvas = null;
 let fallbackKey = '';
-let meteor = null;
-let nextMeteorAt = performance.now() + 9000;
+
+const meteorPool = Array.from({ length: MAX_METEORS }, () => ({
+  active: false, x: 0, y: 0, vx: 0, vy: 0,
+  t: 0, dur: 0.4, tier: 1, alpha: 0.8, width: 1, tailSec: 0.14
+}));
 
 const UNIFORM_NAMES = [
   'uRes', 'uTime', 'uDrift', 'uOffset',
-  'uZoom', 'uAngle', 'uMilkyWay', 'uDensity', 'uTwinkle'
+  'uZoom', 'uAngle', 'uMilkyWay', 'uDensity', 'uTwinkle',
+  'uFlarePos', 'uFlareAxis', 'uFlareParams', 'uFlareOptics'
 ];
 
 function mulberry32(seed) {
@@ -292,6 +382,100 @@ pool.universeCanvas.addEventListener('webglcontextrestored', () => {
   initUniverse();
 });
 
+function spawnMeteor(dirOverride = 0) {
+  let slot = null;
+  let oldest = meteorPool[0];
+  for (let i = 0; i < MAX_METEORS; i++) {
+    const m = meteorPool[i];
+    if (!m.active) {
+      slot = m;
+      break;
+    }
+    if (m.t > oldest.t) oldest = m;
+  }
+  if (!slot) slot = oldest;
+
+  const u = state.config.universe;
+  const r = Math.random();
+  let tier = 0;
+  let speedMult = 0.85 + Math.random() * 0.30;
+  let width = 0.55 + Math.random() * 0.22;
+  let alpha = 0.38 + Math.random() * 0.26;
+  let tailSec = 0.09 + Math.random() * 0.04;
+  if (r > 0.88) {
+    tier = 2;
+    speedMult = 1.15 + Math.random() * 0.37;
+    width = 1.35 + Math.random() * 0.40;
+    alpha = 0.90 + Math.random() * 0.10;
+    tailSec = 0.16 + Math.random() * 0.06;
+  } else if (r > 0.55) {
+    tier = 1;
+    speedMult = 1.05 + Math.random() * 0.33;
+    width = 0.85 + Math.random() * 0.35;
+    alpha = 0.68 + Math.random() * 0.24;
+    tailSec = 0.12 + Math.random() * 0.05;
+  }
+
+  let ang;
+  if (dirOverride || Math.random() < 0.80) {
+    const dir = dirOverride || (Math.random() < 0.72 ? 1 : -1);
+    const baseAng = dir > 0 ? RADIANT_ANGLE : Math.PI - RADIANT_ANGLE;
+    ang = baseAng + (Math.random() - 0.5) * 0.72;
+  } else {
+    ang = 0.14 + Math.random() * (Math.PI - 0.28);
+  }
+
+  const speed = (0.62 + Math.random() * 0.44) * speedMult * u.meteorSpeed;
+  const vx = Math.cos(ang) * speed;
+  const vy = Math.sin(ang) * speed;
+
+  slot.active = true;
+  slot.x = vx >= 0 ? 0.05 + Math.random() * 0.64 : 0.31 + Math.random() * 0.64;
+  slot.y = 0.03 + Math.random() * 0.54;
+  slot.vx = vx;
+  slot.vy = vy;
+  slot.t = 0;
+  slot.dur = clamp((0.30 + Math.random() * 0.26) / Math.pow(Math.max(u.meteorSpeed, 0.4), 0.55), 0.14, 0.75);
+  slot.tier = tier;
+  slot.alpha = alpha;
+  slot.width = width;
+  slot.tailSec = tailSec;
+}
+
+export function triggerMeteorBurst(count = 5) {
+  const n = clamp(Math.round(count), 1, MAX_BURST_QUEUE);
+  spawnMeteor(1);
+  universeState.burstRemaining = clamp(universeState.burstRemaining + n - 1, 0, MAX_BURST_QUEUE);
+  universeState.burstTimer = 0.08;
+}
+
+function computeFlareLayout(vw, vh) {
+  const u = state.config.universe;
+  const safeW = Math.max(vw, 1);
+  const safeH = Math.max(vh, 1);
+  const minDim = Math.min(safeW, safeH);
+  const panX = Math.tanh((cam.tx / safeW) * 0.85) * minDim * 0.10 * u.parallax;
+  const panY = Math.tanh((cam.ty / safeH) * 0.85) * minDim * 0.10 * u.parallax;
+  const x = safeW * 0.5 + u.flareX * safeW + panX + universeState.flareCamX * minDim;
+  const y = safeH * 0.5 + u.flareY * safeH + panY + universeState.flareCamY * minDim;
+  const optX = safeW * 0.5 + universeState.flareAxisX * minDim;
+  const optY = safeH * 0.5 + universeState.flareAxisY * minDim;
+  const invH = 1 / safeH;
+  return {
+    x, y, optX, optY, minDim,
+    uvX: (x - safeW * 0.5) * invH,
+    uvY: -(y - safeH * 0.5) * invH,
+    optUvX: (optX - safeW * 0.5) * invH,
+    optUvY: -(optY - safeH * 0.5) * invH,
+    refScale: minDim * invH
+  };
+}
+
+export function getFlareScreenPos() {
+  const layout = computeFlareLayout(state.vw, state.vh);
+  return { x: layout.x, y: layout.y, optX: layout.optX, optY: layout.optY };
+}
+
 export function stepUniverse(dt) {
   const u = state.config.universe;
   universeState.driftPhase += dt * u.drift;
@@ -315,23 +499,69 @@ export function stepUniverse(dt) {
   universeState.wakeX += (targetWx - universeState.wakeX) * wk;
   universeState.wakeY += (targetWy - universeState.wakeY) * wk;
 
-  const now = performance.now();
-  if (meteor) {
-    meteor.t += dt / meteor.dur;
-    if (meteor.t >= 1) {
-      meteor = null;
-      nextMeteorAt = now + 15000 + Math.random() * 11000;
+  // Wrapped incommensurate camera harmonics avoid float32 drift over long sessions
+  const m = u.flareMotion;
+  const rateScale = 0.55 + 0.45 * clamp(m, 0, 2);
+  universeState.camPhaseA = (universeState.camPhaseA + dt * 0.41 * rateScale) % TAU;
+  universeState.camPhaseB = (universeState.camPhaseB + dt * 0.67 * rateScale) % TAU;
+  universeState.camPhaseC = (universeState.camPhaseC + dt * 1.13 * rateScale) % TAU;
+  const a = universeState.camPhaseA;
+  const b = universeState.camPhaseB;
+  const c = universeState.camPhaseC;
+
+  const amp = 0.018 * m;
+  const targetCamX = amp * (Math.sin(a) * 0.56 + Math.sin(b * 1.17 + 1.4) * 0.30 + Math.cos(c * 0.89 + 0.6) * 0.14);
+  const targetCamY = amp * (Math.cos(a * 0.83 + 0.9) * 0.52 + Math.sin(b * 1.31 + 2.6) * 0.32 + Math.sin(c * 0.73 + 1.8) * 0.16);
+  const camK = 1 - Math.exp(-5.0 * dt);
+  universeState.flareCamX += (targetCamX - universeState.flareCamX) * camK;
+  universeState.flareCamY += (targetCamY - universeState.flareCamY) * camK;
+
+  const targetRoll = 0.024 * m * (Math.sin(a * 0.72 + 0.5) * 0.65 + Math.cos(b * 1.08 + 1.9) * 0.35);
+  universeState.flareRoll += (targetRoll - universeState.flareRoll) * camK;
+  universeState.flareBreath = 1 + 0.038 * Math.min(m, 1.6) * (Math.sin(b * 0.91 + 0.4) * 0.6 + Math.sin(c * 1.24 + 2.1) * 0.4);
+
+  const ptrTiltX = !state.drag ? Math.tanh((pointer.x / vw - 0.5) * 1.8) * 0.065 * m : 0;
+  const ptrTiltY = !state.drag ? Math.tanh((pointer.y / vh - 0.5) * 1.8) * 0.065 * m : 0;
+  const panTiltX = Math.tanh(cam.tx / vw) * 0.045 * u.parallax;
+  const panTiltY = Math.tanh(cam.ty / vh) * 0.045 * u.parallax;
+  const axisK = 1 - Math.exp(-4.5 * dt);
+  universeState.flareAxisX += ((ptrTiltX - panTiltX - targetCamX * 0.85) - universeState.flareAxisX) * axisK;
+  universeState.flareAxisY += ((ptrTiltY - panTiltY - targetCamY * 0.85) - universeState.flareAxisY) * axisK;
+
+  for (let i = 0; i < MAX_METEORS; i++) {
+    const met = meteorPool[i];
+    if (!met.active) continue;
+    met.t += dt / met.dur;
+    if (met.t >= 1) met.active = false;
+  }
+
+  let spawns = 0;
+  if (universeState.burstRemaining > 0) {
+    universeState.burstTimer -= dt;
+    if (universeState.burstTimer <= 0 && spawns < MAX_SPAWNS_PER_FRAME) {
+      spawnMeteor(1);
+      spawns++;
+      universeState.burstRemaining--;
+      universeState.burstTimer = 0.08 + Math.random() * 0.14;
     }
-  } else if (!REDUCED_MOTION && u.drift >= 0.12 && now >= nextMeteorAt) {
-    const leftToRight = Math.random() < 0.6;
-    meteor = {
-      x: leftToRight ? 0.08 + Math.random() * 0.45 : 0.46 + Math.random() * 0.42,
-      y: 0.06 + Math.random() * 0.34,
-      vx: (leftToRight ? 1 : -1) * (0.28 + Math.random() * 0.16),
-      vy: 0.09 + Math.random() * 0.11,
-      t: 0,
-      dur: 0.48 + Math.random() * 0.32
-    };
+  }
+
+  if (u.meteorRate > 0.005) {
+    const lambda = 0.34 * u.meteorRate * (1 + 0.22 * u.meteorRate);
+    const maxWait = 3.2 / lambda;
+    if (universeState.meteorCooldown > maxWait) {
+      universeState.meteorCooldown = maxWait * Math.random();
+    }
+    universeState.meteorCooldown -= dt;
+    while (universeState.meteorCooldown <= 0 && spawns < MAX_SPAWNS_PER_FRAME) {
+      spawnMeteor();
+      spawns++;
+      universeState.meteorCooldown += clamp(-Math.log(Math.max(1e-4, Math.random())) / lambda, 0.08, 12.0);
+      if (u.meteorRate >= 1.4 && universeState.burstRemaining === 0 && Math.random() < Math.min(0.28, (u.meteorRate - 1.0) * 0.09)) {
+        universeState.burstRemaining = Math.random() < 0.4 ? 2 : 1;
+        universeState.burstTimer = 0.10 + Math.random() * 0.16;
+      }
+    }
   }
 }
 
@@ -423,33 +653,158 @@ function drawStarGroup(stars, nowSec, vw, vh, u, countLimit) {
   }
 }
 
-function drawMeteor(vw, vh) {
-  if (!meteor) return;
-  const p = meteor.t;
-  const fade = Math.sin(Math.min(1, p) * Math.PI);
-  const hx = (meteor.x + meteor.vx * p) * vw;
-  const hy = (meteor.y + meteor.vy * p) * vh;
-  const tx = hx - meteor.vx * 0.18 * vw;
-  const ty = hy - meteor.vy * 0.18 * vh;
+function drawFallbackFlare(layout, u) {
+  const intensity = u.flareIntensity * universeState.flareBreath;
+  if (intensity <= 0.002) return;
 
-  const grad = ctx.createLinearGradient(hx, hy, tx, ty);
-  grad.addColorStop(0, `rgba(255, 255, 255, ${fade * 0.52})`);
-  grad.addColorStop(0.35, `rgba(255, 255, 255, ${fade * 0.18})`);
-  grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  const sz = Math.max(12, u.flareSize * layout.minDim * FLARE_BASE_SCALE);
+  const softT = clamp((u.flareSoftness - 0.2) / 1.8, 0, 1);
+  const coreA = clamp(intensity * 0.72, 0, 0.95);
+  const veilR = sz * (1.5 + softT * 1.4);
 
   ctx.save();
-  ctx.strokeStyle = grad;
-  ctx.lineWidth = 0.85;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(tx, ty);
-  ctx.lineTo(hx, hy);
-  ctx.stroke();
+  ctx.globalCompositeOperation = 'screen';
 
-  ctx.fillStyle = `rgba(255, 255, 255, ${fade * 0.65})`;
+  const halo = ctx.createRadialGradient(layout.x, layout.y, 0, layout.x, layout.y, veilR);
+  halo.addColorStop(0.0, `rgba(255,255,255,${coreA})`);
+  halo.addColorStop(0.16 + softT * 0.10, `rgba(255,255,255,${coreA * 0.42})`);
+  halo.addColorStop(0.48, `rgba(255,255,255,${coreA * 0.12})`);
+  halo.addColorStop(1.0, 'rgba(255,255,255,0)');
+  ctx.fillStyle = halo;
   ctx.beginPath();
-  ctx.arc(hx, hy, 1.0, 0, Math.PI * 2);
+  ctx.arc(layout.x, layout.y, veilR, 0, TAU);
   ctx.fill();
+
+  if (u.flareStreak > 0.005) {
+    const sW = sz * (2.2 + softT * 1.2);
+    const sH = sz * (0.045 + softT * 0.04);
+    const sAlpha = clamp(intensity * u.flareStreak * 0.28, 0, 0.72);
+    ctx.save();
+    ctx.translate(layout.x, layout.y);
+    ctx.rotate(universeState.flareRoll);
+    ctx.scale(1, sH / Math.max(sW, 1));
+    const sGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, sW);
+    sGrad.addColorStop(0, `rgba(255,255,255,${sAlpha})`);
+    sGrad.addColorStop(0.45, `rgba(255,255,255,${sAlpha * 0.26})`);
+    sGrad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = sGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, sW, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  if (u.flareGhosts > 0.005) {
+    const ax = layout.x - layout.optX;
+    const ay = layout.y - layout.optY;
+    const sep = Math.hypot(ax, ay) / Math.max(layout.minDim, 1);
+    const vis = (0.38 + 0.62 * smoothstep(0.005, 0.18, sep)) * u.flareGhosts * intensity;
+    for (const g of GHOST_SPECS) {
+      const gx = layout.optX + ax * g.t;
+      const gy = layout.optY + ay * g.t;
+      const gr = sz * g.radius;
+      const ga = clamp(g.gain * vis, 0, 0.45);
+      if (g.ring) {
+        ctx.strokeStyle = `rgba(255,255,255,${ga})`;
+        ctx.lineWidth = Math.max(1, gr * 0.14);
+        ctx.beginPath();
+        ctx.arc(gx, gy, gr * 0.82, 0, TAU);
+        ctx.stroke();
+      } else {
+        const gg = ctx.createRadialGradient(gx, gy, 0, gx, gy, gr);
+        gg.addColorStop(0, `rgba(255,255,255,${ga})`);
+        gg.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = gg;
+        ctx.beginPath();
+        ctx.arc(gx, gy, gr, 0, TAU);
+        ctx.fill();
+      }
+    }
+  }
+  ctx.restore();
+}
+
+function drawMeteors(vw, vh) {
+  let hasAny = false;
+  for (let i = 0; i < MAX_METEORS; i++) {
+    if (meteorPool[i].active) { hasAny = true; break; }
+  }
+  if (!hasAny) return;
+
+  const u = state.config.universe;
+  const pxOffX = (cam.tx / Math.max(vw, 1)) * u.parallax * 0.16;
+  const pxOffY = (cam.ty / Math.max(vh, 1)) * u.parallax * 0.16;
+  const maxTailPx = Math.hypot(vw, vh) * MAX_METEOR_TAIL_FRAC;
+  const tailSpeedBoost = 0.85 + 0.35 * Math.min(u.meteorSpeed, 2.5);
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (let i = 0; i < MAX_METEORS; i++) {
+    const m = meteorPool[i];
+    if (!m.active) continue;
+
+    const p = clamp(m.t, 0, 1);
+    const rise = smoothstep(0.0, 0.18, p);
+    const peak = 0.72 + 0.28 * Math.sin(clamp((p - 0.12) / 0.72, 0, 1) * Math.PI);
+    const fall = smoothstep(1.0, 0.74, p);
+    const bright = clamp(m.alpha * rise * peak * fall * u.meteorBrightness, 0, 1);
+    if (bright <= 0.008) continue;
+
+    const elapsed = p * m.dur;
+    const hx = (m.x + m.vx * elapsed - pxOffX) * vw;
+    const hy = (m.y + m.vy * elapsed - pxOffY) * vh;
+    const tailSpan = Math.min(elapsed, m.tailSec * tailSpeedBoost);
+    let dx = m.vx * tailSpan * vw;
+    let dy = m.vy * tailSpan * vh;
+    const len = Math.hypot(dx, dy);
+    if (len > maxTailPx && len > 0.001) {
+      const s = maxTailPx / len;
+      dx *= s;
+      dy *= s;
+    }
+    const tx = hx - dx;
+    const ty = hy - dy;
+
+    if (m.tier === 2) {
+      const wakeGrad = ctx.createLinearGradient(hx, hy, tx, ty);
+      wakeGrad.addColorStop(0, `rgba(255,255,255,${bright * 0.28})`);
+      wakeGrad.addColorStop(0.5, `rgba(255,255,255,${bright * 0.08})`);
+      wakeGrad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.strokeStyle = wakeGrad;
+      ctx.lineWidth = m.width * 2.8;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(hx, hy);
+      ctx.stroke();
+
+      const glowR = 4.2 + 2.6 * bright;
+      const headGlow = ctx.createRadialGradient(hx, hy, 0, hx, hy, glowR);
+      headGlow.addColorStop(0, `rgba(255,255,255,${bright * 0.58})`);
+      headGlow.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = headGlow;
+      ctx.beginPath();
+      ctx.arc(hx, hy, glowR, 0, TAU);
+      ctx.fill();
+    }
+
+    const grad = ctx.createLinearGradient(hx, hy, tx, ty);
+    grad.addColorStop(0, `rgba(255,255,255,${bright})`);
+    grad.addColorStop(0.28, `rgba(255,255,255,${bright * 0.42})`);
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = m.width;
+    ctx.beginPath();
+    ctx.moveTo(tx, ty);
+    ctx.lineTo(hx, hy);
+    ctx.stroke();
+
+    if (m.tier >= 1) {
+      ctx.fillStyle = `rgba(255,255,255,${Math.min(1, bright * 1.1)})`;
+      ctx.beginPath();
+      ctx.arc(hx, hy, m.tier === 2 ? 1.35 : 0.85, 0, TAU);
+      ctx.fill();
+    }
+  }
   ctx.restore();
 }
 
@@ -458,6 +813,7 @@ export function drawUniverse(now) {
   const u = state.config.universe;
   const nowSec = now * 0.001;
   const effZoom = clamp(1 + (cam.z - 1) * u.parallax * 0.32, 0.72, 2.2);
+  const flareLayout = computeFlareLayout(vw, vh);
 
   if (universeState.ready && uniGl) {
     const dprCap = Math.min(state.dpr, 2, uniMaxTex / Math.max(vw, vh, 1));
@@ -487,6 +843,22 @@ export function drawUniverse(now) {
     uniGl.uniform1f(uniUniforms.uMilkyWay, u.milkyWay);
     uniGl.uniform1f(uniUniforms.uDensity, u.density);
     uniGl.uniform1f(uniUniforms.uTwinkle, u.twinkle);
+    uniGl.uniform2f(uniUniforms.uFlarePos, flareLayout.uvX, flareLayout.uvY);
+    uniGl.uniform2f(uniUniforms.uFlareAxis, flareLayout.optUvX, flareLayout.optUvY);
+    uniGl.uniform4f(
+      uniUniforms.uFlareParams,
+      u.flareIntensity,
+      Math.max(0.04, u.flareSize * flareLayout.refScale * FLARE_BASE_SCALE),
+      u.flareSoftness,
+      universeState.flareBreath
+    );
+    uniGl.uniform4f(
+      uniUniforms.uFlareOptics,
+      u.flareStreak,
+      u.flareGhosts,
+      Math.cos(universeState.flareRoll),
+      Math.sin(universeState.flareRoll)
+    );
     uniGl.drawArrays(uniGl.TRIANGLES, 0, 3);
 
     ctx.save();
@@ -496,9 +868,10 @@ export function drawUniverse(now) {
     ctx.restore();
   } else {
     ctx.drawImage(ensureFallbackCanvas(), 0, 0, vw, vh);
+    drawFallbackFlare(flareLayout, u);
     drawStarGroup(fallbackStars, nowSec, vw, vh, u, Math.round(fallbackStars.length * clamp(u.density * 0.78, 0.25, 1)));
   }
 
   drawStarGroup(heroStars, nowSec, vw, vh, u, Math.round(heroStars.length * clamp(u.density * 0.78, 0.25, 1)));
-  drawMeteor(vw, vh);
+  drawMeteors(vw, vh);
 }

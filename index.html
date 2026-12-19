@@ -195,14 +195,15 @@
 
       <div id="stageBgControls" class="tab-pane">
         <div class="tip">
-          Pick <b>Move L1</b> or <b>Move L2</b> to drag &amp; scroll-wheel resize either image independently. <b>Universe</b> stays behind both.
+          Pick <b>L1</b>, <b>L2</b>, <b>Stars</b>, or <b>Flare</b> to drag directly on stage &amp; scroll-wheel resize. <b>Universe</b> stays behind both layers.
         </div>
 
-        <div class="pill-row pill-row--mb">
+        <div class="pill-row pill-row--mb" id="stageModePills">
           <button class="pill active" data-stage-mode="view">View</button>
-          <button class="pill" data-stage-mode="dragL1">Move L1</button>
-          <button class="pill" data-stage-mode="dragBg">Move L2</button>
+          <button class="pill" data-stage-mode="dragL1">L1</button>
+          <button class="pill" data-stage-mode="dragBg">L2</button>
           <button class="pill" data-stage-mode="dragStars">Stars</button>
+          <button class="pill" data-stage-mode="dragFlare">Flare</button>
         </div>
 
         <div class="section-title">Quick Layer Resize</div>
@@ -263,8 +264,27 @@
         <div class="row"><label>Cosmic Drift Speed <span class="val" id="v_uni_drift"></span></label><input data-universe="drift" type="range" min="0" max="2.5" step="0.05" /></div>
         <div class="row"><label>Depth Parallax <span class="val" id="v_uni_parallax"></span></label><input data-universe="parallax" type="range" min="0" max="1.5" step="0.05" /></div>
         <div class="row"><label>Cursor Star Wake <span class="val" id="v_uni_cursorWake"></span></label><input data-universe="cursorWake" type="range" min="0" max="1.5" step="0.05" /></div>
+
+        <div class="section-title">Center Optical Flare</div>
+        <div class="row"><label>Flare Intensity <span class="val" id="v_uni_flareIntensity"></span></label><input data-universe="flareIntensity" type="range" min="0" max="2" step="0.05" /></div>
+        <div class="row"><label>Flare Size <span class="val" id="v_uni_flareSize"></span></label><input data-universe="flareSize" type="range" min="0.25" max="2.5" step="0.05" /></div>
+        <div class="row"><label>Flare Softness <span class="val" id="v_uni_flareSoftness"></span></label><input data-universe="flareSoftness" type="range" min="0.2" max="2" step="0.05" /></div>
+        <div class="row"><label>Anamorphic Streak <span class="val" id="v_uni_flareStreak"></span></label><input data-universe="flareStreak" type="range" min="0" max="2" step="0.05" /></div>
+        <div class="row"><label>Lens Ghosts <span class="val" id="v_uni_flareGhosts"></span></label><input data-universe="flareGhosts" type="range" min="0" max="2" step="0.05" /></div>
+        <div class="row"><label>Camera Motion <span class="val" id="v_uni_flareMotion"></span></label><input data-universe="flareMotion" type="range" min="0" max="2" step="0.05" /></div>
+        <div class="row"><label>Center X <span class="val" id="v_uni_flareX"></span></label><input data-universe="flareX" type="range" min="-0.5" max="0.5" step="0.005" /></div>
+        <div class="row"><label>Center Y <span class="val" id="v_uni_flareY"></span></label><input data-universe="flareY" type="range" min="-0.5" max="0.5" step="0.005" /></div>
+        <div class="action-row action-row--mb">
+          <button class="btn" id="btnCenterFlare">Center Flare</button>
+        </div>
+
+        <div class="section-title">Shooting Stars</div>
+        <div class="row"><label>Event Rate <span class="val" id="v_uni_meteorRate"></span></label><input data-universe="meteorRate" type="range" min="0" max="4" step="0.05" /></div>
+        <div class="row"><label>Meteor Speed <span class="val" id="v_uni_meteorSpeed"></span></label><input data-universe="meteorSpeed" type="range" min="0.4" max="3" step="0.05" /></div>
+        <div class="row"><label>Meteor Brightness <span class="val" id="v_uni_meteorBrightness"></span></label><input data-universe="meteorBrightness" type="range" min="0.2" max="2" step="0.05" /></div>
         <div class="action-row">
-          <button class="btn" id="btnResetUniverse">Center Stars &amp; Defaults</button>
+          <button class="btn primary" id="btnMeteorBurst">Meteor Burst</button>
+          <button class="btn" id="btnResetUniverse">Reset Universe</button>
         </div>
       </div>
     </div>

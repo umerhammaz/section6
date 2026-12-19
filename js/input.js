@@ -114,6 +114,12 @@ export function initInput() {
         canvas.style.cursor = 'grabbing';
         return;
       }
+      if (state.stageMode === 'dragFlare' && state.config.backdrop === 'universe') {
+        state.drag = { kind: 'dragFlare', lastX: e.clientX, lastY: e.clientY };
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+        canvas.style.cursor = 'grabbing';
+        return;
+      }
       startPan();
       return;
     }
@@ -228,6 +234,17 @@ export function initInput() {
         syncPanelUI();
         return;
       }
+      if (state.drag.kind === 'dragFlare') {
+        const u = state.config.universe;
+        const dx = e.clientX - state.drag.lastX;
+        const dy = e.clientY - state.drag.lastY;
+        u.flareX = clamp(u.flareX + dx / Math.max(state.vw, 1), -0.5, 0.5);
+        u.flareY = clamp(u.flareY + dy / Math.max(state.vh, 1), -0.5, 0.5);
+        state.drag.lastX = e.clientX;
+        state.drag.lastY = e.clientY;
+        syncPanelUI();
+        return;
+      }
 
       const base = screenToBase(e.clientX, e.clientY);
       const box = state.drawRect;
@@ -300,7 +317,7 @@ export function initInput() {
       state.drag = null;
       if (kind === 'accPivot') { rebuildBaseAndAccessories(); saveConfig(state.config); }
       else if (kind === 'eye') { sampleEyeAppearances(); buildHairMask128(); saveConfig(state.config); }
-      else if (kind === 'brush' || kind === 'dragL1' || kind === 'dragBg' || kind === 'dragStars') { saveConfig(state.config); }
+      else if (kind === 'brush' || kind === 'dragL1' || kind === 'dragBg' || kind === 'dragStars' || kind === 'dragFlare') { saveConfig(state.config); }
       canvas.style.cursor = state.hoverHandle || (state.calibrating && state.activeTab === 'stageBg' && state.stageMode !== 'view')
         ? 'grab'
         : (state.calibrating && state.brushMode !== 'off' && state.activeTab === 'hairEarring' ? 'crosshair' : 'default');
@@ -322,6 +339,12 @@ export function initInput() {
     }
     if (state.calibrating && state.activeTab === 'stageBg' && state.stageMode === 'dragBg' && assets.bgLayer.hasImage) {
       state.config.bgLayer.scale = clamp(state.config.bgLayer.scale * factor, 0.2, 4.0);
+      syncPanelUI();
+      saveConfig(state.config);
+      return;
+    }
+    if (state.calibrating && state.activeTab === 'stageBg' && state.stageMode === 'dragFlare' && state.config.backdrop === 'universe') {
+      state.config.universe.flareSize = clamp(state.config.universe.flareSize * factor, 0.25, 2.5);
       syncPanelUI();
       saveConfig(state.config);
       return;

@@ -7,6 +7,7 @@ import {
 import { canvas, state, assets, cam, glState, hooks } from './state.js';
 import { resizeViewport, computeDrawRect, zoomAtPoint, resetView, focusPreset } from './geometry.js';
 import { triggerBlink, triggerWindGust } from './physics.js';
+import { triggerMeteorBurst } from './universe.js';
 import {
   handleFile, handleBgFile, clearBgImage, reloadCurrentImage, buildHairMask128, commitMaskCanvas,
   sampleEyeAppearances, rebuildBaseAndAccessories, rebuildAllAssets
@@ -36,7 +37,7 @@ const xraySlider = $('xrayOpacity');
 
 const ACC_GEOM_KEYS = new Set(['pivotX', 'pivotY', 'leftW', 'rightW', 'height']);
 const PREC_4_KEYS = new Set(['x', 'y', 'rx', 'ry', 'pivotX', 'pivotY']);
-const PREC_3_KEYS = new Set(['leftW', 'rightW', 'height']);
+const PREC_3_KEYS = new Set(['leftW', 'rightW', 'height', 'flareX', 'flareY']);
 
 let toastTimer = null;
 let rebuildTimer = null;
@@ -97,6 +98,7 @@ function fmtVal(prop, val) {
   if (prop === 'angle' || prop === 'headPitchDeg' || prop === 'rotation') return n.toFixed(1) + '°';
   if (prop === 'blur') return n.toFixed(1) + 'px';
   if (prop === 'opacity') return Math.round(n * 100) + '%';
+  if (prop === 'meteorSpeed') return n.toFixed(2) + '×';
   return n.toFixed(2);
 }
 
@@ -341,6 +343,16 @@ export function initUI() {
     saveConfig(state.config);
     syncPanelUI();
   });
+  $('btnCenterFlare').addEventListener('click', () => {
+    state.config.universe.flareX = 0;
+    state.config.universe.flareY = 0;
+    saveConfig(state.config);
+    syncPanelUI();
+  });
+  $('btnMeteorBurst').addEventListener('click', () => {
+    if (state.config.backdrop !== 'universe') setBackdrop('universe');
+    triggerMeteorBurst(5);
+  });
   $('btnResetUniverse').addEventListener('click', () => {
     state.config.universe = createDefaultConfig().universe;
     saveConfig(state.config);
@@ -433,7 +445,7 @@ export function initUI() {
   });
 
   $('btnImport').addEventListener('click', async () => {
-    const text = window.prompt('Paste saved Config JSON (v3–v5):');
+    const text = window.prompt('Paste saved Config JSON (v3–v7):');
     if (!text) return;
     if (text.length > MAX_JSON_BYTES) { showToast('Config JSON exceeds 32 KB limit.', true); return; }
     try {

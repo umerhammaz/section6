@@ -3,7 +3,7 @@ import { ctx, state, pool, assets, cam, gaze, blink, windState, pendulums, glSta
 import { getFaceMetrics, uvToBasePos, getEyeHandles } from './geometry.js';
 import { drawWebGLPortrait } from './webgl.js';
 import { sampleAmbientWind } from './physics.js';
-import { drawUniverse } from './universe.js';
+import { drawUniverse, getFlareScreenPos } from './universe.js';
 
 export function buildCheckerPattern() {
   const pc = document.createElement('canvas');
@@ -549,6 +549,46 @@ function drawCalibrationOverlay() {
   });
 }
 
+function drawFlareCalibrationReticle() {
+  if (
+    !state.calibrating ||
+    state.activeTab !== 'stageBg' ||
+    state.stageMode !== 'dragFlare' ||
+    state.config.backdrop !== 'universe'
+  ) return;
+
+  const { x, y, optX, optY } = getFlareScreenPos();
+  ctx.save();
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(optX, optY);
+  ctx.lineTo(x, y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.92)';
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.arc(x, y, 10, 0, Math.PI * 2);
+  ctx.moveTo(x - 16, y);
+  ctx.lineTo(x - 5, y);
+  ctx.moveTo(x + 5, y);
+  ctx.lineTo(x + 16, y);
+  ctx.moveTo(x, y - 16);
+  ctx.lineTo(x, y - 5);
+  ctx.moveTo(x, y + 5);
+  ctx.lineTo(x, y + 16);
+  ctx.stroke();
+
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.arc(x, y, 2.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
 export function renderPortraitScene(now) {
   drawCustomBackgroundLayer();
   const g = state.config.global;
@@ -574,4 +614,6 @@ export function renderPortraitScene(now) {
   }
 
   ctx.restore();
+  // Drawn outside portrait zoom transform to stay pixel-locked with viewport-space flare
+  drawFlareCalibrationReticle();
 }

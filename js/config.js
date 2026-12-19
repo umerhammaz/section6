@@ -64,7 +64,11 @@ export const GLOBAL_SCHEMA = {
 export const UNIVERSE_SCHEMA = {
   milkyWay: [0, 2.0], angle: [-180, 180], density: [0.2, 2.0],
   twinkle: [0, 2.0], drift: [0, 2.5], parallax: [0, 1.5],
-  cursorWake: [0, 1.5], offsetX: [-4.0, 4.0], offsetY: [-4.0, 4.0]
+  cursorWake: [0, 1.5], offsetX: [-4.0, 4.0], offsetY: [-4.0, 4.0],
+  flareIntensity: [0, 2.0], flareSize: [0.25, 2.5], flareSoftness: [0.2, 2.0],
+  flareStreak: [0, 2.0], flareGhosts: [0, 2.0], flareMotion: [0, 2.0],
+  flareX: [-0.5, 0.5], flareY: [-0.5, 0.5],
+  meteorRate: [0, 4.0], meteorSpeed: [0.4, 3.0], meteorBrightness: [0.2, 2.0]
 };
 export const BG_LAYER_SCHEMA = {
   enabled: 'bool',
@@ -83,7 +87,7 @@ export const PORTRAIT_LAYER_SCHEMA = {
 
 export function createDefaultConfig() {
   return {
-    version: 6,
+    version: 7,
     backdrop: 'black',
     leftEye: {
       x: 0.4685, y: 0.4310, rx: 0.0425, ry: 0.0155, angle: -20.0,
@@ -142,7 +146,18 @@ export function createDefaultConfig() {
       parallax: 0.25,
       cursorWake: REDUCED_MOTION ? 0.05 : 0.55,
       offsetX: 0,
-      offsetY: 0
+      offsetY: 0,
+      flareIntensity: 0.90,
+      flareSize: 1.00,
+      flareSoftness: 1.15,
+      flareStreak: 0.65,
+      flareGhosts: 0.55,
+      flareMotion: REDUCED_MOTION ? 0.15 : 0.85,
+      flareX: 0,
+      flareY: 0,
+      meteorRate: REDUCED_MOTION ? 0.25 : 1.25,
+      meteorSpeed: 1.50,
+      meteorBrightness: 1.15
     },
     portraitLayer: {
       scale: 1.0,

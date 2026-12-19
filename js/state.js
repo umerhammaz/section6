@@ -101,7 +101,19 @@ export const universeState = {
   velX: 0,
   velY: 0,
   wakeX: 0,
-  wakeY: 0
+  wakeY: 0,
+  camPhaseA: 0,
+  camPhaseB: 0,
+  camPhaseC: 0,
+  flareCamX: 0,
+  flareCamY: 0,
+  flareAxisX: 0,
+  flareAxisY: 0,
+  flareRoll: 0,
+  flareBreath: 1,
+  meteorCooldown: 0.9,
+  burstRemaining: 0,
+  burstTimer: 0
 };
 
 export const glState = {

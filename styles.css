@@ -203,7 +203,8 @@ canvas#stage {
   color: #fca5a5;
 }
 
-#bgPills .pill { padding: 5px 2px; font-size: 9.8px; }
+#bgPills .pill,
+#stageModePills .pill { padding: 5px 2px; font-size: 9.8px; }
 
 .tabs {
   display: grid;
